@@ -25,6 +25,7 @@ load(":kleaf-scripts/targets/pudding.bzl", "define_pudding")
 load(":kleaf-scripts/targets/pandora.bzl", "define_pandora")
 load(":kleaf-scripts/targets/popsicle.bzl", "define_popsicle")
 load(":kleaf-scripts/targets/myron.bzl", "define_myron")
+load(":kleaf-scripts/targets/byron.bzl", "define_byron")
 load(":kleaf-scripts/targets/glymur.bzl", "define_glymur")
 load(":kleaf-scripts/targets/hamoa.bzl", "define_hamoa")
 load(":kleaf-scripts/targets/hamoa_la.bzl", "define_hamoa_la")
@@ -377,6 +378,8 @@ define_pandora()
 define_popsicle()
 
 define_myron()
+
+define_byron()
 
 define_waipio()
 

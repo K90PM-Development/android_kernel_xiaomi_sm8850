@@ -14,6 +14,7 @@ targets = [
     "pandora",
     "popsicle",
     "myron",
+    "byron",
     "seraph",
     "shikra",
     "shikra_auto",
