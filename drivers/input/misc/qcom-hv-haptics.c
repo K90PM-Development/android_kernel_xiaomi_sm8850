@@ -2928,7 +2928,10 @@ static int haptics_load_constant_effect(struct haptics_chip *chip, u8 amplitude)
 		goto unlock;
 
 	/* Always enable LRA auto resonance for DIRECT_PLAY */
-	rc = haptics_enable_autores(chip, !chip->config.is_erm);
+	if (get_hw_version_platform() == HARDWARE_PROJECT_BYRON)
+		rc = haptics_enable_autores(chip, false);
+	else
+		rc = haptics_enable_autores(chip, !chip->config.is_erm);
 
 	if (rc < 0)
 		goto unlock;
