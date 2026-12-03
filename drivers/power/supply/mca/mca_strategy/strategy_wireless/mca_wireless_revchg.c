@@ -1261,9 +1261,8 @@ static void mca_wireless_update_fw_mainthread_work(struct work_struct *work)
 	info->proc_data.fw_updating = false;
 	//pmic_glink_send_power_supply_notification(XM_POWER_SUPPLY_GET_REQ);
 
-	if (!info->proc_data.wls_sleep_usb_insert)
-		(void)platform_class_wireless_set_enable_mode(
-			WIRELESS_ROLE_MASTER, WLS_ENABLE_TYPE_FW, true);
+	(void)platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
+						      WLS_ENABLE_TYPE_FW, true);
 }
 
 static void mca_wireless_poweron_update_work(struct work_struct *work)
@@ -1708,6 +1707,15 @@ static void mca_wireless_reverse_chg_handler(struct mca_wireless_revchg *info)
 		(void)platform_class_wireless_get_tx_err_code(
 			WIRELESS_ROLE_MASTER, &err_code);
 		mca_log_err("RTX_INT_ERR_CODE, err_code:0x%02x\n", err_code);
+		break;
+	case RTX_INT_TX_PT:
+		mca_log_info("RTX_INT_TX_PT\n");
+		break;
+	case RTX_INT_ENABLE_REV_CP_MODE:
+		mca_log_info("RTX_INT_ENABLE_REV_CP_MODE\n");
+		break;
+	case RTX_INT_DISABLE_REV_CP_MODE:
+		mca_log_info("RTX_INT_DISABLE_REV_CP_MODE\n");
 		break;
 	case RTX_INT_TX_DET_RX:
 		mca_log_info("RTX_INT_TX_DET_RX trigger!");

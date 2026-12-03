@@ -598,9 +598,8 @@ business_charger_process_usb_sns_func(struct business_charger *charger,
 				  usb_present);
 
 	if (!usb_present) {
-		if (!fw_update)
-			schedule_delayed_work(&charger->delay_enable_rx_work,
-					      msecs_to_jiffies(375));
+		schedule_delayed_work(&charger->delay_enable_rx_work,
+				      msecs_to_jiffies(375));
 	} else {
 		platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
 							WLS_ENABLE_TYPE_USB,
