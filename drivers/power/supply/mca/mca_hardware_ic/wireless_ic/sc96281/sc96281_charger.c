@@ -1458,23 +1458,41 @@ static int sc96281_get_tx_adapter_by_i2c(int *adapter, void *data)
 	return 0;
 }
 
-static int sc96281_set_enable_mode(bool enable, void *data)
+static int sc96281_set_enable_mode(int en_type, bool enable, void *data)
 {
 	int ret = 0;
 	struct sc96281 *chip = (struct sc96281 *)data;
-	int en = !!enable;
+	uint8_t val = 0x55;
 	int gpio_enable_val = 0;
 
-	mca_log_info("set enable mode:%d\n", enable);
+	mutex_lock(&chip->wireless_enable_lock);
 
-	ret = gpio_direction_output(chip->enable_gpio, !en);
+	if (enable)
+		chip->disable_votes &= ~en_type;
+	else
+		chip->disable_votes |= en_type;
+
+	mca_log_info("en_type: %d, vote: %d, disable_votes: %u, enable_status: %d\n",
+		     en_type, enable, chip->disable_votes, chip->enable_status);
+
+	if (!!chip->disable_votes != chip->enable_status)
+		goto out;
+
+	chip->enable_status = !chip->disable_votes;
+	mca_log_info("set enable mode:%d\n", chip->enable_status);
+
+	if (!chip->enable_status)
+		sc96281_write_block(chip, 0x01cf, &val, 1);
+
+	ret = gpio_direction_output(chip->enable_gpio, !chip->enable_status);
 	if (ret)
 		mca_log_err("set direction for enable gpio [%d] fail\n",
 			    chip->enable_gpio);
 
 	gpio_enable_val = gpio_get_value(chip->enable_gpio);
 	mca_log_info("enable gpio val is :%d\n", gpio_enable_val);
-
+out:
+	mutex_unlock(&chip->wireless_enable_lock);
 	return ret;
 }
 
@@ -2939,6 +2957,9 @@ static int_map_t tx_irq_map[] = {
 	DECL_INTERRUPT_MAP(WP_IRQ_TX_FOD, RTX_INT_FOD),
 	DECL_INTERRUPT_MAP(WP_IRQ_PKT_RECV, RTX_INT_EPT_PKT),
 	DECL_INTERRUPT_MAP(WP_IRQ_ERROR_CODE, RTX_INT_ERR_CODE),
+	DECL_INTERRUPT_MAP(WP_IRQ_TX_PT, RTX_INT_TX_DET_RX),
+	DECL_INTERRUPT_MAP(WP_IRQ_TX_CHS_UPDATE, RTX_INT_TX_CHS_UPDATE),
+	DECL_INTERRUPT_MAP(WP_IRQ_TX_CONFIG, RTX_INT_TX_CONFIG),
 };
 
 static int sc96281_rx_get_int_mask(uint32_t rxint)
@@ -2953,19 +2974,6 @@ static int sc96281_rx_get_int_mask(uint32_t rxint)
 	return mask;
 }
 
-static int sc96281_tx_get_int_flag(uint32_t txint)
-{
-	int i = 0;
-
-	for (i = 0; i < ARRAY_SIZE(tx_irq_map); i++) {
-		if (tx_irq_map[i].irq_regval & txint) {
-			return tx_irq_map[i].irq_flag;
-		}
-	}
-
-	return RTX_INT_UNKNOWN;
-}
-
 static void sc96281_init_detect_work(struct work_struct *work)
 {
 	struct sc96281 *chip =
@@ -2976,9 +2984,11 @@ static void sc96281_init_detect_work(struct work_struct *work)
 		ret = gpio_get_value(chip->power_good_gpio);
 		mca_log_info("init power good: %d\n", ret);
 		if (ret) {
-			sc96281_set_enable_mode(false, chip);
+			sc96281_set_enable_mode(WLS_ENABLE_TYPE_RESET, false,
+						chip);
 			usleep_range(125000, 150000);
-			sc96281_set_enable_mode(true, chip);
+			sc96281_set_enable_mode(WLS_ENABLE_TYPE_RESET, true,
+						chip);
 		}
 	}
 }
@@ -3040,18 +3050,24 @@ static void sc96281_interrupt_work(struct work_struct *work)
 	mca_log_info("trx_mode = %d\n", chip->proc_data.int_trx_mode);
 
 	if (chip->proc_data.int_trx_mode == RTX_MODE) {
+		int i;
+
 		ret = sc96281_tx_get_int(chip, &regval);
 		if (ret < 0) {
 			mca_log_err("get tx int flag fail\n");
 			goto exit;
 		}
 		sc96281_tx_clr_int(chip, regval);
-		chip->proc_data.int_flag = sc96281_tx_get_int_flag(regval);
-		mca_log_info("get tx int 0x%x, flag %d \n", regval,
-			     chip->proc_data.int_flag);
-		mca_strategy_func_process(STRATEGY_FUNC_TYPE_REV_WIRELESS,
-					  MCA_EVENT_WIRELESS_INT_CHANGE,
-					  chip->proc_data.int_flag);
+		mca_log_info("get tx int 0x%x\n", regval);
+		for (i = 0; i < ARRAY_SIZE(tx_irq_map); i++) {
+			if (tx_irq_map[i].irq_regval & regval) {
+				chip->proc_data.int_flag = tx_irq_map[i].irq_flag;
+				mca_strategy_func_process(
+					STRATEGY_FUNC_TYPE_REV_WIRELESS,
+					MCA_EVENT_WIRELESS_INT_CHANGE,
+					chip->proc_data.int_flag);
+			}
+		}
 	} else {
 		ret = sc96281_rx_get_int(chip, &regval);
 		if (ret < 0) {
@@ -3522,10 +3538,12 @@ static int sc96281_shutdown_cb(struct notifier_block *nb, unsigned long code,
 	if (code == SYS_POWER_OFF || code == SYS_RESTART) {
 		mca_log_info("start adsp shutdown\n");
 		if (bcdev->proc_data.power_good_flag) {
-			sc96281_set_enable_mode(false, bcdev);
+			sc96281_set_enable_mode(WLS_ENABLE_TYPE_RESET, false,
+						bcdev);
 			msleep(150);
 			//TODO:set wls_iin = 0
-			sc96281_set_enable_mode(true, bcdev);
+			sc96281_set_enable_mode(WLS_ENABLE_TYPE_RESET, true,
+						bcdev);
 		}
 	}
 
@@ -3568,6 +3586,8 @@ static int sc96281_charger_probe(struct i2c_client *client,
 	mutex_init(&chip->i2c_rw_lock);
 	mutex_init(&chip->data_transfer_lock);
 	mutex_init(&chip->wireless_chg_int_lock);
+	mutex_init(&chip->wireless_enable_lock);
+	chip->enable_status = true;
 
 	//sc96281_create_device_node(&(client->dev));
 
@@ -3638,6 +3658,7 @@ static void sc96281_charger_remove(struct i2c_client *client)
 	mutex_destroy(&chip->i2c_rw_lock);
 	mutex_destroy(&chip->data_transfer_lock);
 	mutex_destroy(&chip->wireless_chg_int_lock);
+	mutex_destroy(&chip->wireless_enable_lock);
 
 	if (chip->irq_gpio > 0)
 		gpio_free(chip->irq_gpio);

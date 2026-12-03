@@ -422,7 +422,7 @@ int mca_wireless_rev_update_fw_version(int cmd)
 	else if (cmd == FW_UPDATE_USER) {
 		info->proc_data.user_update = true;
 		(void)platform_class_wireless_set_enable_mode(
-			WIRELESS_ROLE_MASTER, false);
+			WIRELESS_ROLE_MASTER, WLS_ENABLE_TYPE_FW, false);
 	} else if (cmd == FW_UPDATE_ERASE)
 		info->proc_data.fw_erase = true;
 
@@ -442,7 +442,7 @@ int mca_wireless_rev_update_fw_version(int cmd)
 		mca_log_err("Fail get battery info!\n");
 		if (cmd == FW_UPDATE_USER)
 			(void)platform_class_wireless_set_enable_mode(
-				WIRELESS_ROLE_MASTER, true);
+				WIRELESS_ROLE_MASTER, WLS_ENABLE_TYPE_FW, true);
 		return ret;
 	}
 
@@ -1238,6 +1238,7 @@ static void mca_wireless_update_fw_mainthread_work(struct work_struct *work)
 
 	//pmic_glink_send_power_supply_notification(XM_POWER_SUPPLY_GET_REQ);
 	(void)platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
+						      WLS_ENABLE_TYPE_FW,
 						      false);
 
 	pm_stay_awake(info->dev);
@@ -1262,7 +1263,7 @@ static void mca_wireless_update_fw_mainthread_work(struct work_struct *work)
 
 	if (!info->proc_data.wls_sleep_usb_insert)
 		(void)platform_class_wireless_set_enable_mode(
-			WIRELESS_ROLE_MASTER, true);
+			WIRELESS_ROLE_MASTER, WLS_ENABLE_TYPE_FW, true);
 }
 
 static void mca_wireless_poweron_update_work(struct work_struct *work)

@@ -338,7 +338,7 @@ static int sc8541_init_device(struct sc8541_device *sc)
 			} else {
 				int wr =
 					platform_class_wireless_set_enable_mode(
-						0, false);
+						0, WLS_ENABLE_TYPE_USB, false);
 
 				mca_log_err(
 					"%s not set manual vac1 %d, vbus %d, ret %d\n",

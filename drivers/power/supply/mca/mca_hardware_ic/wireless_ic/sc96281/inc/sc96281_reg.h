@@ -226,6 +226,8 @@ typedef enum wp_irq_t {
 	WP_IRQ_TX_CFG_PKT = BIT(24),
 	WP_IRQ_TX_POWER_ON = BIT(26),
 	WP_IRQ_TX_BRG_OCP = BIT(27),
+	WP_IRQ_TX_CHS_UPDATE = BIT(29),
+	WP_IRQ_TX_CONFIG = BIT(30),
 } wp_irq_t;
 
 typedef enum error_code_tx_t {
@@ -316,6 +318,10 @@ typedef enum tx_irq_flag_t {
 	RTX_INT_FOD,
 	RTX_INT_EPT_PKT,
 	RTX_INT_ERR_CODE,
+	RTX_INT_TX_DET_RX,
+	RTX_INT_TX_CONFIG,
+	RTX_INT_TX_CHS_UPDATE,
+	RTX_INT_TX_BLE_CONNECT,
 } tx_irq_flag_t;
 
 typedef enum ept_reason_t {
@@ -813,6 +819,9 @@ struct sc96281 {
 	struct mutex i2c_rw_lock;
 	struct mutex data_transfer_lock;
 	struct mutex wireless_chg_int_lock;
+	struct mutex wireless_enable_lock;
+	unsigned int disable_votes;
+	bool enable_status;
 	//notifier
 	struct notifier_block shutdown_notifier;
 	//delay_work

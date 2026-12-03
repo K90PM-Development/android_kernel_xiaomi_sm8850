@@ -342,6 +342,7 @@ business_charger_wireless_delay_enable_rx_work(struct work_struct *work)
 					   &usb_online);
 	if (!usb_online)
 		platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
+							WLS_ENABLE_TYPE_USB,
 							true);
 
 	mca_log_info("delay_enable_rx when usb out\n");
@@ -357,9 +358,11 @@ static void business_charger_wireless_reset_rx_work(struct work_struct *work)
 	mca_log_info("get usb_present %d\n", usb_present);
 	if (!usb_present) {
 		platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
+							WLS_ENABLE_TYPE_RESET,
 							false);
 		usleep_range(125000, 150000);
 		platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
+							WLS_ENABLE_TYPE_RESET,
 							true);
 	}
 }
@@ -600,6 +603,7 @@ business_charger_process_usb_sns_func(struct business_charger *charger,
 					      msecs_to_jiffies(375));
 	} else {
 		platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
+							WLS_ENABLE_TYPE_USB,
 							false);
 	}
 	mca_wireless_rev_set_usb_plugin(usb_present != 0);

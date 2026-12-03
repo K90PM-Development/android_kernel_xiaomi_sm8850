@@ -16,8 +16,6 @@
 
 #include <mca/common/mca_log.h>
 #include <mca/common/mca_event.h>
-#include <mca/common/mca_hwid.h>
-#include <mca/common/mca_parse_dts.h>
 #include <mca/common/mca_adsp_glink.h>
 #include <mca/platform/platform_bc12_class.h>
 #include <mca/platform/platform_buckchg_class.h>
@@ -88,6 +86,7 @@ enum mca_subpmic_prop {
 	SUBPMIC_PROP_LPD_ENABLE = 0x20009,
 	SUBPMIC_PROP_LPD_STATUS = 0x2000a,
 	SUBPMIC_PROP_USB_REAL_TYPE = 0x2000c,
+	SUBPMIC_PROP_CHARGE_TYPE_ACK = 0x21014,
 };
 
 enum mca_subpmic_notify {
@@ -112,13 +111,6 @@ enum mca_subpmic_notify {
 #define SUBPMIC_QC_VOLT_MIN 5000
 #define SUBPMIC_QC_VOLT_MAX 12000
 
-struct qcom_subpmic_otg_cfg {
-	u32 otg_boost_src;
-	u32 gpio_chip_type;
-	u32 vdd_boost_en;
-	u32 otg_ovp_en;
-};
-
 struct qcom_subpmic {
 	struct device *dev;
 
@@ -137,10 +129,9 @@ struct qcom_subpmic {
 	bool support_2s_charging;
 	bool support_dual_panel;
 	bool support_multi_bc12;
+	bool otg_wls_mutex;
 	bool support_cid;
-	u32 cid_gpio_int;
-	struct qcom_subpmic_otg_cfg
-		otg_cfg;
+	int otg_boost_src;
 	bool is_enable_shipmode;
 	u8 eu_model;
 
@@ -434,9 +425,9 @@ static int qcom_subpmic_get_otg_boost_src(void *data, int *src)
 {
 	struct qcom_subpmic *sc = data;
 
-	*src = sc->otg_cfg.otg_boost_src;
+	*src = sc->otg_boost_src;
 	mca_log_info("get otg_boost_src: %d\n", *src);
-	return sc->otg_cfg.otg_boost_src;
+	return sc->otg_boost_src;
 }
 
 static int qcom_subpmic_is_charge_done(void *data, bool *done)
@@ -902,26 +893,20 @@ static void qcom_subpmic_sync_cfg_work(struct work_struct *work)
 		mca_log_err("Failed to send cp state, rc=%d\n", rc);
 		goto retry;
 	}
-	mca_log_err("Success to send cp state, rc=%d\n", 0);
 
-	rc = mca_adsp_glink_write_prop(SUBPMIC_PROP_OTG_CFG, &sc->otg_cfg,
-				       sizeof(sc->otg_cfg));
+	rc = mca_adsp_glink_read_prop(SUBPMIC_PROP_OTG_CFG, &sc->otg_boost_src,
+				      sizeof(sc->otg_boost_src));
 	if (rc != 0) {
-		mca_log_err("Failed to send otg cfg, rc=%d\n", rc);
+		mca_log_err("Failed to get boost source, rc=%d\n", rc);
 		goto retry;
 	}
-	mca_log_err("Success to send otg cfg, rc=%d\n", 0);
 
-	if (!sc->support_cid)
-		return;
-
-	rc = mca_adsp_glink_write_prop(SUBPMIC_PROP_CID_CFG, &sc->cid_gpio_int,
-				       sizeof(sc->cid_gpio_int));
+	rc = mca_adsp_glink_read_prop(SUBPMIC_PROP_CID_CFG, &sc->support_cid,
+				      sizeof(sc->support_cid));
 	if (rc != 0) {
-		mca_log_err("Failed to send cid cfg, rc=%d\n", rc);
+		mca_log_err("Failed to get cid config, rc=%d\n", rc);
 		goto retry;
 	}
-	mca_log_err("Success to send cid cfg, rc=%d\n", 0);
 
 	rc = mca_adsp_glink_write_prop(SUBPMIC_PROP_EU_MODEL, &sc->eu_model,
 				       sizeof(sc->eu_model));
@@ -929,11 +914,11 @@ static void qcom_subpmic_sync_cfg_work(struct work_struct *work)
 		mca_log_err("Failed to send eu model, rc=%d\n", rc);
 		goto retry;
 	}
-	mca_log_err("Success to send eu model, rc=%d\n", 0);
+	mca_log_info("sync config to bp success\n");
 	return;
 
 retry:
-	if (qcom_subpmic_sync_cfg_work_count++ < 0x3c)
+	if (qcom_subpmic_sync_cfg_work_count++ < 0x64)
 		queue_delayed_work(system_wq, &sc->sync_cfg_work,
 				   msecs_to_jiffies(250));
 }
@@ -968,7 +953,7 @@ static void qcom_subpmic_notify_change_work(struct work_struct *work)
 					       NULL);
 			break;
 		case SUBPMIC_NOTIFY_ENABLE_BOOST:
-			if (sc->otg_cfg.otg_boost_src == 0) {
+			if (sc->otg_boost_src == 0) {
 				if (entry->val == 0)
 					sc->cp_vbus_revert = 0;
 				mca_event_block_notify(
@@ -990,11 +975,16 @@ static void qcom_subpmic_notify_change_work(struct work_struct *work)
 				}
 			}
 			break;
-		case SUBPMIC_NOTIFY_CHARGE_TYPE:
+		case SUBPMIC_NOTIFY_CHARGE_TYPE: {
+			u32 ack = 1;
+
+			mca_adsp_glink_write_prop(SUBPMIC_PROP_CHARGE_TYPE_ACK,
+						  &ack, sizeof(ack));
 			mca_event_block_notify(MCA_EVENT_TYPE_CHARGE_TYPE,
 					       SUBPMIC_RAW_CODE_CHARGE_TYPE_2,
 					       NULL);
 			break;
+		}
 		}
 
 		kfree(entry);
@@ -1185,41 +1175,13 @@ static int qcom_subpmic_shutdown_cb(struct notifier_block *nb,
 static void qcom_subpmic_parse_dt(struct qcom_subpmic *sc,
 				  struct device_node *node)
 {
-	const struct mca_hwid *hwid = mca_get_hwid_info();
-
 	sc->support_2s_charging =
-		of_find_property(node, "mi,support-2s-charging", NULL);
+		of_property_read_bool(node, "mi,support-2s-charging");
 	sc->support_dual_panel =
-		of_find_property(node, "mi,support-dual-panel", NULL);
+		of_property_read_bool(node, "mi,support-dual-panel");
 	sc->support_multi_bc12 =
-		of_find_property(node, "mi,support-multi-bc12", NULL);
-	sc->support_cid = of_find_property(node, "mi,support-cid", NULL);
-
-	mca_parse_dts_u32(node, "otg_boost_src", &sc->otg_cfg.otg_boost_src, 2);
-	mca_parse_dts_u32(node, "gpio_chip_type", &sc->otg_cfg.gpio_chip_type,
-			  1);
-	mca_parse_dts_u32(node, "vdd_boost_en", &sc->otg_cfg.vdd_boost_en,
-			  0xffffffff);
-	mca_parse_dts_u32(node, "otg_ovp_en", &sc->otg_cfg.otg_ovp_en,
-			  0xffffffff);
-
-	if (hwid && hwid->platform_version == 1 &&
-	    (hwid->build_version == 0 ||
-	     (hwid->build_version == 1 && hwid->minor_version == 0))) {
-		sc->otg_cfg.otg_boost_src = 2;
-		mca_log_err(
-			"O2 p1.1 change otg boost from external to haptic\n");
-	}
-
-	if (sc->support_cid) {
-		mca_parse_dts_u32(node, "cid_gpio_int", &sc->cid_gpio_int, 0);
-		mca_log_err("dts sync cid_gpio_int= %#x\n", sc->cid_gpio_int);
-	}
-
-	mca_log_err(
-		"dts sync otg_cfg_src= %d,gpio_chip_type=%d, vdd_boost_gpio=%d, ovp_en_gpio=%d\n",
-		sc->otg_cfg.otg_boost_src, sc->otg_cfg.gpio_chip_type,
-		sc->otg_cfg.vdd_boost_en, sc->otg_cfg.otg_ovp_en);
+		of_property_read_bool(node, "mi,support-multi-bc12");
+	sc->otg_wls_mutex = of_property_read_bool(node, "otg-wls-mutex");
 }
 
 static int qcom_subpmic_probe(struct platform_device *pdev)
@@ -1234,11 +1196,6 @@ static int qcom_subpmic_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	sc->dev = &pdev->dev;
-
-	if (!mca_get_hwid_info()) {
-		mca_log_err("%s parse dt fail\n", __func__);
-		return -ENOMEM;
-	}
 
 	qcom_subpmic_parse_dt(sc, pdev->dev.of_node);
 

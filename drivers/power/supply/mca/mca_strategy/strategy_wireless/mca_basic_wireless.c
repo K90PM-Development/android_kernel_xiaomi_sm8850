@@ -4646,7 +4646,8 @@ static ssize_t strategy_wireless_sysfs_store(struct device *dev,
 		mca_log_info("set rx sleep by user:%d",
 			     info->wls_node.set_rx_sleep);
 		platform_class_wireless_set_enable_mode(
-			WIRELESS_ROLE_MASTER, (!info->wls_node.set_rx_sleep));
+			WIRELESS_ROLE_MASTER, WLS_ENABLE_TYPE_USER,
+			(!info->wls_node.set_rx_sleep));
 		break;
 	case MCA_BASIC_CHG_WLS_AUDIO_PHONE_STS:
 		(void)sscanf(buf, "%d", &info->audio_phone_sts);

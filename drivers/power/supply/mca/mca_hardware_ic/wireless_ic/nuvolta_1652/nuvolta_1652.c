@@ -129,14 +129,14 @@ static int rx1652_write_buffer(struct nuvolta_1652_chg *chip, u8 *buf, u16 addr,
 	return ret;
 }
 
-static int nuvolta_1652_set_enable_mode(bool enable, void *data)
+static int nuvolta_1652_set_enable_mode(int en_type, bool enable, void *data)
 {
 	int ret = 0;
 	int en = !!enable;
 	int gpio_enable_val = 0;
 	struct nuvolta_1652_chg *chip = (struct nuvolta_1652_chg *)data;
 
-	mca_log_info("set enable mode:%d\n", enable);
+	mca_log_info("en_type:%d, set enable mode:%d\n", en_type, enable);
 
 	ret = gpio_direction_output(chip->enable_gpio, !en);
 	if (ret)
@@ -2772,9 +2772,11 @@ static void nuvolta_1652_init_detect_work(struct work_struct *work)
 		ret = gpio_get_value(chip->power_good_gpio);
 		mca_log_info("init power good: %d\n", ret);
 		if (ret) {
-			nuvolta_1652_set_enable_mode(false, chip);
+			nuvolta_1652_set_enable_mode(WLS_ENABLE_TYPE_RESET,
+						     false, chip);
 			usleep_range(125000, 150000);
-			nuvolta_1652_set_enable_mode(true, chip);
+			nuvolta_1652_set_enable_mode(WLS_ENABLE_TYPE_RESET,
+						     true, chip);
 		}
 	}
 }
@@ -3315,10 +3317,12 @@ static int nuvolta_1652_shutdown_cb(struct notifier_block *nb,
 	if (code == SYS_POWER_OFF || code == SYS_RESTART) {
 		mca_log_info("start adsp shutdown\n");
 		if (bcdev->proc_data.power_good_flag) {
-			nuvolta_1652_set_enable_mode(false, bcdev);
+			nuvolta_1652_set_enable_mode(WLS_ENABLE_TYPE_RESET,
+						     false, bcdev);
 			msleep(150);
 			//TODO:set wls_iin = 0
-			nuvolta_1652_set_enable_mode(true, bcdev);
+			nuvolta_1652_set_enable_mode(WLS_ENABLE_TYPE_RESET,
+						     true, bcdev);
 		}
 	}
 

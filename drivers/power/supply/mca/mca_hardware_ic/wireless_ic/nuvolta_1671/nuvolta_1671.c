@@ -30,7 +30,6 @@
 #define I2C_RETRY_CNT 3
 
 #define NU1671_EN_VOTE_SELF BIT(0)
-#define NU1671_EN_VOTE_MCA BIT(1)
 
 static unsigned char fw_arrange_data[NU1671_FW_SIZE];
 
@@ -178,11 +177,11 @@ out:
 	return ret;
 }
 
-static int nuvolta_1671_set_enable_mode(bool enable, void *data)
+static int nuvolta_1671_set_enable_mode(int en_type, bool enable, void *data)
 {
 	struct nuvolta_1671_chg *chip = data;
 
-	return nuvolta_1671_vote_enable(chip, NU1671_EN_VOTE_MCA, enable);
+	return nuvolta_1671_vote_enable(chip, en_type, enable);
 }
 
 static int nuvolta_1671_check_i2c(struct nuvolta_1671_chg *chip)

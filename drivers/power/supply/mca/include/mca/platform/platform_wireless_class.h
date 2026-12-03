@@ -1,5 +1,6 @@
 #ifndef _MCA_PLATFORM_PLATFORM_WIRELESS_CLASS_H_
 #define _MCA_PLATFORM_PLATFORM_WIRELESS_CLASS_H_
+#include <linux/bits.h>
 #include <linux/types.h>
 #include <mca/protocol/protocol_class.h>
 
@@ -36,6 +37,13 @@ enum wls_chip_vendor {
 	WLS_CHIP_VENDOR_NU1671,
 };
 
+enum wls_enable_type {
+	WLS_ENABLE_TYPE_RESET = BIT(0),
+	WLS_ENABLE_TYPE_USB = BIT(1),
+	WLS_ENABLE_TYPE_USER = BIT(2),
+	WLS_ENABLE_TYPE_FW = BIT(3),
+};
+
 struct platform_class_wireless_ops {
 	int (*wls_enable_reverse_chg)(bool, void *data);
 	int (*wls_is_present)(int *, void *data);
@@ -48,7 +56,7 @@ struct platform_class_wireless_ops {
 	int (*wls_get_fw_upgrade_fail_info)(char **, void *data);
 	int (*wls_get_rsv_eppmode_fail)(int *, void *data);
 	int (*wls_get_temp)(int *, void *data);
-	int (*wls_set_enable_mode)(bool, void *data);
+	int (*wls_set_enable_mode)(int en_type, bool enable, void *data);
 	int (*wls_is_car_adapter)(bool *, void *data);
 	int (*wls_get_fw_version)(char *, void *data);
 	int (*wls_get_rx_rtx_mode)(int *, void *data);
@@ -144,7 +152,8 @@ int platform_class_wireless_get_fw_upgrade_fail_info(unsigned int role,
 						     char **info);
 int platform_class_wireless_get_rsv_eppmode_fail(unsigned int role, int *fail);
 int platform_class_wireless_get_temp(unsigned int role, int *temp);
-int platform_class_wireless_set_enable_mode(unsigned int role, bool enable);
+int platform_class_wireless_set_enable_mode(unsigned int role, int en_type,
+					    bool enable);
 int platform_class_wireless_is_car_adapter(unsigned int role, bool *enable);
 int platform_class_wireless_get_fw_version(unsigned int role, char *buf);
 int platform_class_wireless_get_rx_rtx_mode(unsigned int role, int *mode);

@@ -241,7 +241,8 @@ int platform_class_wireless_get_temp(unsigned int role, int *temp)
 }
 EXPORT_SYMBOL(platform_class_wireless_get_temp);
 
-int platform_class_wireless_set_enable_mode(unsigned int role, bool enable)
+int platform_class_wireless_set_enable_mode(unsigned int role, int en_type,
+					    bool enable)
 {
 	struct platform_wireless_class_ops_data *temp_data =
 		platform_wireless_class_get_ic_ops(role);
@@ -249,7 +250,8 @@ int platform_class_wireless_set_enable_mode(unsigned int role, bool enable)
 	if (platform_wireless_ops_invalid(temp_data, wls_set_enable_mode))
 		return -EOPNOTSUPP;
 
-	return temp_data->ops->wls_set_enable_mode(enable, temp_data->data);
+	return temp_data->ops->wls_set_enable_mode(en_type, enable,
+						   temp_data->data);
 }
 EXPORT_SYMBOL(platform_class_wireless_set_enable_mode);
 
@@ -1431,6 +1433,7 @@ static ssize_t wireless_sysfs_store(struct device *dev,
 		if (kstrtoint(buf, 10, &val.intval))
 			return -EINVAL;
 		platform_class_wireless_set_enable_mode(*wireless_index,
+							WLS_ENABLE_TYPE_USER,
 							val.intval);
 		break;
 	case RX_SYSFS_WLS_TX_SPEED:
