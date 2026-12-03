@@ -2471,23 +2471,14 @@ static int sc96281_download_fw(void *data)
 {
 	int ret = 0;
 	struct sc96281 *chip = (struct sc96281 *)data;
-	bool need_update = true;
 
-	//ret = sc96281_check_i2c(chip);
-	//if (ret)
-	//    return ret;
-
-	ret = sc96281_check_firmware_state(&need_update, chip);
-	if (ret)
-		return ret;
-
-	if (need_update) {
-		sc96281_rx_set_cmd(chip, AP_CMD_WAIT_FOR_UPDATE);
-		ret = mtp_program(chip, false);
-		if (ret)
-			mca_log_err("download firmware fail\n");
-		else
-			mca_log_info("download firmware success\n");
+	sc96281_rx_set_cmd(chip, AP_CMD_WAIT_FOR_UPDATE);
+	ret = mtp_program(chip, false);
+	if (ret) {
+		mca_log_err("download firmware fail\n");
+		chip->fw_upgrade_fail_info = "MtpProgramFail";
+	} else {
+		mca_log_err("download firmware success\n");
 	}
 
 	return ret;
@@ -3305,6 +3296,13 @@ static int sc96281_parse_fw_fod_data(struct sc96281 *chip)
 	int ret = 0;
 	struct device_node *node =
 		of_find_node_by_name(NULL, "mca_sc96281_fod_data");
+
+	if (chip->fw_version_index < 0 ||
+	    chip->fw_version_index >= ARRAY_SIZE(SC96281_FIRMWARE)) {
+		mca_log_err("invalid fw_version_index %d, fallback to 0\n",
+			    chip->fw_version_index);
+		chip->fw_version_index = 0;
+	}
 
 	switch (chip->project_vendor) {
 	case WLS_CHIP_VENDOR_SC96281:
