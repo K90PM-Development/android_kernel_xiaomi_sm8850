@@ -1,3 +1,12 @@
+xiaomi_targets = [
+    # keep sorted
+    "byron",
+    "myron",
+    "pandora",
+    "popsicle",
+    "pudding",
+]
+
 targets = [
     # keep sorted
     "canoe",
@@ -10,11 +19,6 @@ targets = [
     "lahaina",
     "malabar",
     "monaco",
-    "pudding",
-    "pandora",
-    "popsicle",
-    "myron",
-    "byron",
     "seraph",
     "shikra",
     "shikra_auto",
@@ -22,7 +26,7 @@ targets = [
     "sun",
     "vienna",
     "waipio",
-]
+] + xiaomi_targets
 
 la_variants = [
     # keep sorted

@@ -1,3 +1,5 @@
+load(":target_variants.bzl", "la_variants", "xiaomi_targets")
+
 # Add unprotected modules corresponding to each platform
 _unprotected_modules_map = {
     "sun_consolidate": [
@@ -16,56 +18,6 @@ _unprotected_modules_map = {
         "mm/zsmalloc.ko",
     ],
     "canoe_perf": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "pudding_consolidate": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "pudding_perf": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "pandora_consolidate": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "pandora_perf": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "popsicle_consolidate": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "popsicle_perf": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "myron_consolidate": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "myron_perf": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "byron_consolidate": [
-        # keep sorted
-        "drivers/block/zram/zram.ko",
-        "mm/zsmalloc.ko",
-    ],
-    "byron_perf": [
         # keep sorted
         "drivers/block/zram/zram.ko",
         "mm/zsmalloc.ko",
@@ -130,6 +82,14 @@ _unprotected_modules_map = {
         "drivers/block/zram/zram.ko",
         "mm/zsmalloc.ko",
     ],
+} | {
+    "{}_{}".format(t, v): [
+        # keep sorted
+        "drivers/block/zram/zram.ko",
+        "mm/zsmalloc.ko",
+    ]
+    for t in xiaomi_targets
+    for v in la_variants
 }
 
 def get_unprotected_vendor_modules_list(msm_target = None):
