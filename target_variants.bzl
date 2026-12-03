@@ -3,6 +3,7 @@ xiaomi_targets = [
     "athens",
     "byron",
     "myron",
+    "nezha",
     "pandora",
     "popsicle",
     "pudding",

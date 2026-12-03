@@ -38,3 +38,12 @@ xiaomi_songyuan_config = {
     "CONFIG_LEDS_AW21024": "m",
     "CONFIG_ULTRA_AP_CTRL_INTR2": "y",
 }
+
+xiaomi_nezha_config = {
+    # keep sorted
+    "CONFIG_ET5907MV_REGULATOR": "m",
+    "CONFIG_FOCUS_RING_BRIDGE": "m",
+    "CONFIG_GPIO_TIANTONG_DXS702": "m",
+    "CONFIG_HL7603_REGULATOR": "m",
+    "CONFIG_STMVL53L5": "m",
+}
