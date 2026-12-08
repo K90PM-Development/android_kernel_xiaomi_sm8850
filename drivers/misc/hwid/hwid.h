@@ -19,6 +19,9 @@
 #define HARDWARE_PROJECT_PECAN      6 /* pecan */
 #define HARDWARE_PROJECT_PIXIU      7 /* pixiu */
 #define HARDWARE_PROJECT_BYRON      8 /* byron */
+#define HARDWARE_PROJECT_ATHENS     9 /* athens */
+#define HARDWARE_PROJECT_SHUNTIAN   10 /* shuntian */
+#define HARDWARE_PROJECT_SONGYUAN   11 /* songyuan */
 
 typedef enum {
 	CountryCN = 0x00,
