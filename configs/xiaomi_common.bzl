@@ -30,6 +30,11 @@ xiaomi_cs40l26_config = {
     "CONFIG_SND_SOC_CS40L26": "m",
 }
 
+xiaomi_athens_config = {
+    # keep sorted
+    "CONFIG_ULTRA_AP_CTRL_INTR2": "y",
+}
+
 xiaomi_songyuan_config = {
     # keep sorted
     "CONFIG_LEDS_AW21024": "m",
