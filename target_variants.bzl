@@ -5,6 +5,7 @@ xiaomi_targets = [
     "pandora",
     "popsicle",
     "pudding",
+    "songyuan",
 ]
 
 targets = [

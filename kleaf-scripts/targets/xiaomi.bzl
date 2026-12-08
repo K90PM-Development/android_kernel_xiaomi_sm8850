@@ -1,13 +1,14 @@
 load("//build/kernel/kleaf:kernel.bzl", "kernel_abi")
 load(":configs/canoe_consolidate.bzl", "canoe_consolidate_config")
 load(":configs/canoe_perf.bzl", "canoe_perf_config")
-load(":configs/xiaomi_common.bzl", "xiaomi_common_perf_config", "xiaomi_cs40l26_config")
+load(":configs/xiaomi_common.bzl", "xiaomi_common_perf_config", "xiaomi_cs40l26_config", "xiaomi_songyuan_config")
 load(":kleaf-scripts/android_build.bzl", "define_typical_android_build")
 load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
 load(":target_variants.bzl", "xiaomi_targets")
 
 _XIAOMI_TARGET_EXTRA_CONFIGS = {
     "popsicle": xiaomi_cs40l26_config,
+    "songyuan": xiaomi_songyuan_config,
 }
 
 def define_xiaomi_targets():

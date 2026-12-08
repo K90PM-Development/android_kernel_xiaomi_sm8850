@@ -29,3 +29,9 @@ xiaomi_cs40l26_config = {
     "CONFIG_INPUT_CS40L26_I2C": "m",
     "CONFIG_SND_SOC_CS40L26": "m",
 }
+
+xiaomi_songyuan_config = {
+    # keep sorted
+    "CONFIG_LEDS_AW21024": "m",
+    "CONFIG_ULTRA_AP_CTRL_INTR2": "y",
+}
