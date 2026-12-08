@@ -23,3 +23,9 @@ config FOD_FINGERPRINT
 	default n
 	help
 	  Fod fingerprint configuration
+
+config ULTRA_AP_CTRL_INTR2
+	bool "ULTRA fingerprint"
+	default n
+	help
+	  ULTRA fingerprint intr2 configuration

@@ -373,8 +373,11 @@ static ssize_t set_intr2_fd(struct device *dev,
 {
 	struct fp_device *fp_dev = &fp;
 
+#ifdef FP_INTR2_AP_PER_LOW
+	if (fp_dev->intr2_side_config == 1 && fp_dev->intr2_AP_pin_enable && fp_dev->intr2_ctrl_enable == 1) {
+#else
 	if (fp_dev->intr2_side_config == 1 && fp_dev->intr2_AP_pin_enable) {
-		spin_lock(&fp_dev->intr2_events_lock);
+#endif
 		if (!strncmp(buf, "0", strlen("0"))) {
 			fp_local_time_printk("sysfs: set intr2 low");
 			pinctrl_select_state(fp_dev->pinctrl, fp_dev->pins_intr2_low);
@@ -386,7 +389,6 @@ static ssize_t set_intr2_fd(struct device *dev,
 		} else {
 			pr_err("unknown operation set 0");
 		}
-		spin_unlock(&fp_dev->intr2_events_lock);
 	} else {
 		pr_err("intr2 is not enable or config to AP");
 		return -EINVAL;
@@ -410,6 +412,46 @@ static ssize_t get_intr2_fd(struct device *dev,
 }
 
 static DEVICE_ATTR(intr2, S_IRUSR | S_IWUSR, get_intr2_fd, set_intr2_fd);
+
+#ifdef FP_INTR2_AP_PER_LOW
+static ssize_t set_intr2_ap_per_low_fd(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct fp_device *fp_dev = &fp;
+	if (fp_dev->intr2_side_config == 1 && fp_dev->intr2_AP_pin_enable) {
+		if (!strncmp(buf, "0", strlen("0"))) {
+			fp_local_time_printk("sysfs: set intr2 low");
+			pinctrl_select_state(fp_dev->pinctrl, fp_dev->pins_intr2_low);
+			fp_dev->intr2_state = 0;
+			fp_dev->intr2_ctrl_enable = 0;
+		} else if (!strncmp(buf, "1", strlen("1"))) {
+			fp_dev->intr2_ctrl_enable = 1;
+		} else {
+			pr_err("unknown operation set 0");
+		}
+	} else {
+		pr_err("intr2 is not enable or config to AP");
+		return -EINVAL;
+	}
+	return count;
+}
+
+static ssize_t get_intr2_ap_per_low_fd(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct fp_device *fp_dev = &fp;
+	if (fp_dev->intr2_side_config == 1 && fp_dev->intr2_AP_pin_enable) {
+		pr_debug("%s -> %d\n", __func__, fp_dev->intr2_ctrl_enable);
+		return scnprintf(buf, PAGE_SIZE, "%i\n", fp_dev->intr2_ctrl_enable);
+	} else {
+		pr_err("intr2 is not enable or config to AP");
+		return -EINVAL;
+	}
+}
+
+static DEVICE_ATTR(intr2_ap_per_low, S_IRUSR | S_IWUSR, get_intr2_ap_per_low_fd, set_intr2_ap_per_low_fd);
+#endif /* FP_INTR2_AP_PER_LOW */
 
 #ifndef FP_ULTRA_QCOM
 static ssize_t irq_get(struct device *dev,
@@ -474,6 +516,9 @@ static struct attribute *attributes[] = {
 	&dev_attr_intr2.attr,
 #ifdef FP_ULTRA_QCOM
 	&dev_attr_fingerdown.attr,
+#endif
+#ifdef FP_INTR2_AP_PER_LOW
+	&dev_attr_intr2_ap_per_low.attr,
 #endif
 #ifdef CONFIG_SIDE_FINGERPRINT
 	&dev_attr_irq.attr,

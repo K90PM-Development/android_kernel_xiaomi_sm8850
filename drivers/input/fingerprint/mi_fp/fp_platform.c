@@ -112,6 +112,9 @@ int fp_parse_dts(struct fp_device *fp_dev)
 			of_property_read_string(node, DTS_INTR2_SIDE_CONFIG, &str);
 			if (strcmp(str, "AP") == 0) {
 				fp_dev->intr2_side_config = 1;
+#ifdef FP_INTR2_AP_PER_LOW
+				fp_dev->intr2_ctrl_enable = 1;
+#endif
 			} else if (strcmp(str, "TIC") == 0) {
 				fp_dev->intr2_side_config = 2;
 			} else {
@@ -150,10 +153,10 @@ int fp_parse_dts(struct fp_device *fp_dev)
 					if (IS_ERR(fp_dev->pins_intr2_low)) {
 						ret = PTR_ERR(fp_dev->pins_intr2_low);
 						pr_debug("can't find pinctrl intr2_low\n");
+						fp_dev->intr2_AP_pin_enable = false;
 					} else {
 						pinctrl_select_state(fp_dev->pinctrl, fp_dev->pins_intr2_low);
 						fp_dev->intr2_state = 0;
-						fp_dev->intr2_AP_pin_enable = false;
 					}
 
 					if (fp_dev->intr2_AP_pin_enable) {

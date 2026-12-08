@@ -72,6 +72,10 @@
 #include "fp_ultra.h"
 #endif
 
+#ifdef CONFIG_ULTRA_AP_CTRL_INTR2
+#define FP_INTR2_AP_PER_LOW
+#endif
+
 #define DTS_VOlT_REGULATER_3V3          "fp_3v3_vreg"
 #define DTS_VOlT_REGULATER_1V8          "fp_1v8_vreg"
 #define DTS_VOlT_REGULATER_GPIO         "xiaomi,gpio_pwr"
@@ -233,6 +237,9 @@ struct fp_device {
 	bool intr2_AP_pin_enable;
 	u_int8_t intr2_state;
 	u_int32_t intr2_side_config; // 0:none  1:AP side  2:TIC side
+#ifdef FP_INTR2_AP_PER_LOW
+	u_int8_t intr2_ctrl_enable; // 0:disable 1:enable to control intr2 (set low or high), default is 1
+#endif
 	unsigned int intr2_electrical_config[5]; // 0:none 1:low electrical, 2:high electrical
 	spinlock_t intr2_events_lock;
 	bool intr1_trigger_high;
