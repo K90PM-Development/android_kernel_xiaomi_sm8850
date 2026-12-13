@@ -154,6 +154,10 @@ struct msm_ssphy_qmp {
 	int			reg_offset_cnt;
 	struct qmp_reg_val	*qmp_phy_init_seq;
 	int			init_seq_len;
+	struct qmp_reg_val	*eye_seq; /* device mode TX eye tuning */
+	int			eye_seq_len;
+	struct qmp_reg_val	*host_eye_seq; /* host mode TX eye tuning */
+	int			host_eye_seq_len;
 	enum qmp_phy_type	phy_type;
 	bool			fw_managed_pwr;
 	struct device		**pd_devs;
@@ -510,6 +514,22 @@ static int configure_phy_regs(struct msm_ssphy_qmp *phy)
 	return 0;
 }
 
+/* Apply the optional board specific TX eye tuning on top of the init sequence */
+static void configure_phy_eye_regs(struct msm_ssphy_qmp *phy)
+{
+	bool host = phy->phy.flags & PHY_HOST_MODE;
+	const struct qmp_reg_val *reg = host ? phy->host_eye_seq : phy->eye_seq;
+	int len = host ? phy->host_eye_seq_len : phy->eye_seq_len;
+	int i;
+
+	for (i = 0; i < len; i++) {
+		writel_relaxed(reg[i].val, phy->base + reg[i].offset);
+		dev_dbg(phy->phy.dev, "%s eye tuning: reg 0x%x = 0x%x (read 0x%x)\n",
+			host ? "host" : "device", reg[i].offset, reg[i].val,
+			readl_relaxed(phy->base + reg[i].offset));
+	}
+}
+
 static void msm_ssphy_qmp_setmode(struct msm_ssphy_qmp *phy, u32 mode)
 {
 	mode = mode & USB3_DP_COMBO_MODE;
@@ -674,6 +694,8 @@ static int msm_ssphy_qmp_init(struct usb_phy *uphy)
 		dev_err(uphy->dev, "Failed the main PHY configuration\n");
 		goto fail;
 	}
+
+	configure_phy_eye_regs(phy);
 
 	/* perform software reset of PCS/Serdes */
 	writel_relaxed(0x00, phy->base + phy->phy_reg[USB3_PHY_SW_RESET]);
@@ -1264,10 +1286,33 @@ static void register_eom_phy(struct msm_ssphy_qmp *phy)
 static inline void register_eom_phy(struct msm_ssphy_qmp *phy) { }
 #endif /* CONFIG_USB_MSM_EOM */
 
+static int msm_ssphy_qmp_parse_eye_sequence(struct device *dev, const char *prop,
+					    struct qmp_reg_val **seq, int *seq_len)
+{
+	int size = 0;
+
+	if (!of_get_property(dev->of_node, prop, &size) || !size)
+		return 0;
+
+	if (size % sizeof(**seq)) {
+		dev_err(dev, "invalid %s len\n", prop);
+		return -EINVAL;
+	}
+
+	*seq = devm_kzalloc(dev, size, GFP_KERNEL);
+	if (!*seq)
+		return -ENOMEM;
+
+	*seq_len = size / sizeof(**seq);
+
+	return of_property_read_u32_array(dev->of_node, prop, (u32 *)*seq,
+					  size / sizeof(u32));
+}
+
 static int msm_ssphy_qmp_parse_init_sequences(struct msm_ssphy_qmp *phy,
 					       struct device *dev)
 {
-	int size = 0, size1 = 0, len;
+	int size = 0, size1 = 0, len, ret;
 
 	of_get_property(dev->of_node, "qcom,qmp-phy-init-seq", &size);
 	if (size) {
@@ -1301,7 +1346,14 @@ static int msm_ssphy_qmp_parse_init_sequences(struct msm_ssphy_qmp *phy,
 		return -EINVAL;
 	}
 
-	return 0;
+	ret = msm_ssphy_qmp_parse_eye_sequence(dev, "qcom,usb3-phy-eye-seq",
+					       &phy->eye_seq, &phy->eye_seq_len);
+	if (ret)
+		return ret;
+
+	return msm_ssphy_qmp_parse_eye_sequence(dev, "qcom,host-usb3-phy-eye-seq",
+						&phy->host_eye_seq,
+						&phy->host_eye_seq_len);
 }
 
 static int msm_ssphy_qmp_probe(struct platform_device *pdev)
