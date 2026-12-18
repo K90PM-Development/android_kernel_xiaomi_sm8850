@@ -4581,6 +4581,8 @@ static struct mca_sysfs_attr_info strategy_wireless_sysfs_field_tbl[] = {
 			  MCA_BASIC_CHG_WLS_SET_RX_SLEEP, set_rx_sleep),
 	mca_sysfs_attr_rw(strategy_wireless_sysfs, 0664,
 			  MCA_BASIC_CHG_WLS_AUDIO_PHONE_STS, audio_phone_sts),
+	mca_sysfs_attr_rw(strategy_wireless_sysfs, 0664,
+			  MCA_BASIC_CHG_WLS_CAMERA_STS, camera_sts),
 };
 
 #define MCA_BASIC_CHG_ATTRS_SIZE ARRAY_SIZE(strategy_wireless_sysfs_field_tbl)
@@ -4636,6 +4638,9 @@ static ssize_t strategy_wireless_sysfs_show(struct device *dev,
 	case MCA_BASIC_CHG_WLS_AUDIO_PHONE_STS:
 		len = snprintf(buf, PAGE_SIZE, "%d\n", info->audio_phone_sts);
 		break;
+	case MCA_BASIC_CHG_WLS_CAMERA_STS:
+		len = snprintf(buf, PAGE_SIZE, "%d\n", info->camera_sts);
+		break;
 	default:
 		len = 0;
 		break;
@@ -4683,6 +4688,11 @@ static ssize_t strategy_wireless_sysfs_store(struct device *dev,
 		if (info->support_hall && info->proc_data.magnetic_case_flag &&
 		    info->proc_data.fc_done)
 			strategy_wireless_phone_sts_change(info);
+		break;
+	case MCA_BASIC_CHG_WLS_CAMERA_STS:
+		if (sscanf(buf, "%d", &info->camera_sts) != 1)
+			return -EINVAL;
+		mca_log_info("set camera status:%d", info->camera_sts);
 		break;
 	default:
 		break;

@@ -254,6 +254,7 @@ enum mca_basic_chg_attr_list {
 	MCA_BASIC_CHG_WLS_LOW_INDUCTANCE_OFFSET,
 	MCA_BASIC_CHG_WLS_SET_RX_SLEEP,
 	MCA_BASIC_CHG_WLS_AUDIO_PHONE_STS,
+	MCA_BASIC_CHG_WLS_CAMERA_STS,
 };
 
 struct wireless_compatible_info {
@@ -488,6 +489,7 @@ struct strategy_wireless_dev {
 	int quiet_sts;
 	bool mutex_lock_sts;
 	int audio_phone_sts;
+	int camera_sts;
 	int phone_icl;
 	int offstd_phone_icl;
 	int phone_vol;
