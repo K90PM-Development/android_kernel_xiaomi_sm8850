@@ -103,6 +103,7 @@ struct mca_thermal_ctrl_info {
 	int wired_thermal_remove;
 	int wls_thermal_remove;
 	int wls_flip_thermal_remove;
+	bool thermal_removed;
 };
 
 struct mca_buck_jeita_smartchg_data {
