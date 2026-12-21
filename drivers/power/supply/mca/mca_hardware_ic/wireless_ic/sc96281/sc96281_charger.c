@@ -3367,32 +3367,27 @@ static int sc96281_parse_dt(struct sc96281 *chip)
 		chip->project_vendor, chip->support_hall, chip->rx_role,
 		chip->fw_version_index);
 
-	sc96281_parse_fw_fod_data(chip);
-
-	chip->sc96281_pinctrl = devm_pinctrl_get(chip->dev);
-	if (IS_ERR_OR_NULL(chip->sc96281_pinctrl)) {
-		mca_log_err("failed to get sc96281_pinctrl\n");
-		return -1;
-	}
-
+	/* The default state configures RX and both Hall inputs in the Myron DT. */
+	chip->sc96281_pinctrl = devm_pinctrl_get_select_default(chip->dev);
+	if (IS_ERR(chip->sc96281_pinctrl))
+		return dev_err_probe(chip->dev, PTR_ERR(chip->sc96281_pinctrl),
+				     "failed to select default pinctrl\n");
 
 	chip->enable_gpio = of_get_named_gpio(node, "sleep-rx-gpio", 0);
+	if (chip->enable_gpio < 0)
+		return chip->enable_gpio;
 	if ((!gpio_is_valid(chip->enable_gpio))) {
 		mca_log_err("fail_enable_gpio %d\n", chip->enable_gpio);
 		return -EINVAL;
 	}
-	ret = gpio_request(chip->enable_gpio, "rx-enable-gpio");
+	ret = devm_gpio_request_one(chip->dev, chip->enable_gpio,
+				    GPIOF_OUT_INIT_LOW, "rx-enable-gpio");
 	if (ret)
-		mca_log_err("request enable gpio [%d] fail\n",
-			    chip->enable_gpio);
-	else {
-		ret = gpio_direction_output(chip->enable_gpio, 0);
-		if (ret)
-			mca_log_err("set direction for enable gpio [%d] fail\n",
-				    chip->enable_gpio);
-	}
+		return dev_err_probe(chip->dev, ret, "failed to request enable gpio\n");
 
 	chip->irq_gpio = of_get_named_gpio(node, "rx-int", 0);
+	if (chip->irq_gpio < 0)
+		return chip->irq_gpio;
 	if (!gpio_is_valid(chip->irq_gpio)) {
 		mca_log_err("fail_irq_gpio %d\n", chip->irq_gpio);
 		return -EINVAL;
@@ -3400,12 +3395,16 @@ static int sc96281_parse_dt(struct sc96281 *chip)
 
 	if (chip->support_hall) {
 		chip->hall_n_int_gpio = of_get_named_gpio(node, "hall-n-int", 0);
+		if (chip->hall_n_int_gpio < 0)
+			return chip->hall_n_int_gpio;
 		if (!gpio_is_valid(chip->hall_n_int_gpio)) {
 			mca_log_err("fail_hall_n_int_gpio %d\n",
 				    chip->hall_n_int_gpio);
 			return -EINVAL;
 		}
 		chip->hall_s_int_gpio = of_get_named_gpio(node, "hall-s-int", 0);
+		if (chip->hall_s_int_gpio < 0)
+			return chip->hall_s_int_gpio;
 		if (!gpio_is_valid(chip->hall_s_int_gpio)) {
 			mca_log_err("fail_hall_s_int_gpio %d\n",
 				    chip->hall_s_int_gpio);
@@ -3414,128 +3413,91 @@ static int sc96281_parse_dt(struct sc96281 *chip)
 	}
 
 	chip->power_good_gpio = of_get_named_gpio(node, "pwr-det-int", 0);
+	if (chip->power_good_gpio < 0)
+		return chip->power_good_gpio;
 	if (!gpio_is_valid(chip->power_good_gpio)) {
 		mca_log_err("fail_power_good_gpio %d\n", chip->power_good_gpio);
 		return -EINVAL;
 	}
 
+	sc96281_parse_fw_fod_data(chip);
+
 	return 0;
 }
 
-static int sc96281_request_hall_irq(struct sc96281 *chip, int gpio, int *irq,
-				    const char *name)
+static void sc96281_disable_irq_wake(void *data)
+{
+	disable_irq_wake(*(int *)data);
+}
+
+static int sc96281_request_irq(struct sc96281 *chip, int gpio, int *irq,
+			       irq_handler_t handler, unsigned long flags,
+			       const char *name)
 {
 	int ret;
 
-	if (!gpio_is_valid(gpio)) {
-		mca_log_err("%s gpio not provided\n", name);
-		return -EINVAL;
-	}
-
 	*irq = gpio_to_irq(gpio);
-	if (*irq < 0) {
-		mca_log_err("%s gpio_to_irq fail\n", name);
+	if (*irq < 0)
 		return *irq;
-	}
 
-	ret = devm_request_threaded_irq(&chip->client->dev, *irq, NULL,
-					sc96281_hall_interrupt_handler,
-					IRQF_TRIGGER_FALLING |
-						IRQF_TRIGGER_RISING |
-						IRQF_ONESHOT,
-					name, chip);
-	if (ret) {
-		mca_log_err("Failed %s = %d ret = %d\n", name, *irq, ret);
+	ret = devm_request_threaded_irq(chip->dev, *irq, NULL, handler,
+					flags | IRQF_ONESHOT, name, chip);
+	if (ret)
 		return ret;
-	}
 
-	enable_irq_wake(*irq);
-	return 0;
+	ret = enable_irq_wake(*irq);
+	if (ret)
+		return ret;
+
+	return devm_add_action_or_reset(chip->dev, sc96281_disable_irq_wake, irq);
 }
 
 static int sc96281_irq_init(struct sc96281 *chip)
 {
-	int ret = 0;
+	int ret;
 
-	// nirq init
-	if (gpio_is_valid(chip->irq_gpio)) {
-		/*
-        ret = gpio_request_one(chip->irq_gpio, GPIOF_DIR_IN,"sc96281_global_irq");
-        if (ret) {
-            mca_log_err("failed to request sc96281_global_irq\n");
-            return -EINVAL;
-        }
-        */
-		chip->irq = gpio_to_irq(chip->irq_gpio);
-		if (chip->irq < 0) {
-			mca_log_err("gpio_to_irq Fail!\n");
-			goto fail_irq_gpio;
-		}
-	} else {
-		mca_log_err("irq gpio not provided\n");
-		goto fail_irq_gpio;
-	}
-	if (chip->irq) {
-		ret = devm_request_threaded_irq(&chip->client->dev, chip->irq,
-						NULL, sc96281_interrupt_handler,
-						(IRQF_TRIGGER_FALLING |
-						 IRQF_ONESHOT),
-						"sc96281_chg_stat_irq", chip);
-		if (ret)
-			mca_log_err("Failed irq = %d ret = %d\n", chip->irq,
-				    ret);
-	}
-	enable_irq_wake(chip->irq);
+	ret = sc96281_request_irq(chip, chip->irq_gpio, &chip->irq,
+				  sc96281_interrupt_handler, IRQF_TRIGGER_FALLING,
+				  "sc96281_chg_stat_irq");
+	if (ret)
+		return ret;
 
-	// pg_irq init
-	if (gpio_is_valid(chip->power_good_gpio)) {
-		/*
-        ret = gpio_request_one(chip->power_good_gpio, GPIOF_DIR_IN,"sc96281_power_good_irq");
-        if (ret) {
-            mca_log_err("failed to request sc96281_power_good_irq\n");
-            return -EINVAL;
-        }
-        */
-		chip->power_good_irq = gpio_to_irq(chip->power_good_gpio);
-		if (chip->power_good_irq < 0) {
-			mca_log_err("gpio_to_power_good Fail!\n");
-			goto fail_power_good_gpio;
-		}
-	} else {
-		mca_log_err("power good gpio not provided\n");
-		goto fail_power_good_gpio;
-	}
-	if (chip->power_good_irq) {
-		ret = devm_request_threaded_irq(
-			&chip->client->dev, chip->power_good_irq, NULL,
-			sc96281_power_good_handler,
-			(IRQF_TRIGGER_FALLING | IRQF_TRIGGER_RISING |
-			 IRQF_ONESHOT),
-			"sc96281_power_good_irq", chip);
-		if (ret)
-			mca_log_err("Failed irq = %d ret = %d\n",
-				    chip->power_good_irq, ret);
-	}
-	enable_irq_wake(chip->power_good_irq);
+	ret = sc96281_request_irq(chip, chip->power_good_gpio,
+				  &chip->power_good_irq, sc96281_power_good_handler,
+				  IRQF_TRIGGER_FALLING | IRQF_TRIGGER_RISING,
+				  "sc96281_power_good_irq");
+	if (ret || !chip->support_hall)
+		return ret;
 
-	//hall_irq init
-	if (chip->support_hall) {
-		ret = sc96281_request_hall_irq(chip, chip->hall_n_int_gpio,
-					       &chip->hall_n_int_irq,
-					       "sc96281_hall_nint_irq");
-		ret |= sc96281_request_hall_irq(chip, chip->hall_s_int_gpio,
-						&chip->hall_s_int_irq,
-						"sc96281_hall_s_int_irq");
-	}
+	ret = sc96281_request_irq(chip, chip->hall_n_int_gpio,
+				  &chip->hall_n_int_irq, sc96281_hall_interrupt_handler,
+				  IRQF_TRIGGER_FALLING | IRQF_TRIGGER_RISING,
+				  "sc96281_hall_nint_irq");
+	if (ret)
+		return ret;
 
-	return ret;
+	return sc96281_request_irq(chip, chip->hall_s_int_gpio,
+				   &chip->hall_s_int_irq, sc96281_hall_interrupt_handler,
+				   IRQF_TRIGGER_FALLING | IRQF_TRIGGER_RISING,
+				   "sc96281_hall_s_int_irq");
+}
 
-fail_power_good_gpio:
-	gpio_free(chip->power_good_gpio);
-fail_irq_gpio:
-	gpio_free(chip->irq_gpio);
+static void sc96281_cancel_work(void *data)
+{
+	struct sc96281 *chip = data;
 
-	return ret;
+	cancel_delayed_work_sync(&chip->interrupt_work);
+	cancel_delayed_work_sync(&chip->pg_detect_work);
+	cancel_delayed_work_sync(&chip->init_detect_work);
+	cancel_delayed_work_sync(&chip->hall_interrupt_work);
+	device_init_wakeup(chip->dev, false);
+}
+
+static void sc96281_unregister_notifier(void *data)
+{
+	struct sc96281 *chip = data;
+
+	unregister_reboot_notifier(&chip->shutdown_notifier);
 }
 
 static int sc96281_shutdown_cb(struct notifier_block *nb, unsigned long code,
@@ -3589,7 +3551,6 @@ static int sc96281_charger_probe(struct i2c_client *client,
 	chip->client = client;
 	chip->dev = &client->dev;
 
-	device_init_wakeup(&client->dev, TRUE);
 	i2c_set_clientdata(client, chip);
 
 	mutex_init(&chip->i2c_rw_lock);
@@ -3598,26 +3559,42 @@ static int sc96281_charger_probe(struct i2c_client *client,
 	mutex_init(&chip->wireless_enable_lock);
 	chip->enable_status = true;
 
-	//sc96281_create_device_node(&(client->dev));
-
-	sc96281_parse_dt(chip);
-	sc96281_irq_init(chip);
-
 	INIT_DELAYED_WORK(&chip->interrupt_work, sc96281_interrupt_work);
 	INIT_DELAYED_WORK(&chip->pg_detect_work, sc96281_pg_det_work);
 	INIT_DELAYED_WORK(&chip->init_detect_work, sc96281_init_detect_work);
 	INIT_DELAYED_WORK(&chip->hall_interrupt_work,
 			  sc96281_hall_interrupt_work);
 
+	ret = sc96281_parse_dt(chip);
+	if (ret)
+		return dev_err_probe(chip->dev, ret, "failed to parse device tree\n");
+
+	ret = device_init_wakeup(chip->dev, true);
+	if (ret)
+		return ret;
+	/* Registered before IRQs: devres removes IRQs before cancelling work. */
+	ret = devm_add_action_or_reset(chip->dev, sc96281_cancel_work, chip);
+	if (ret)
+		return ret;
+
+	ret = sc96281_irq_init(chip);
+	if (ret)
+		return dev_err_probe(chip->dev, ret, "failed to initialize IRQs\n");
+
 	chip->shutdown_notifier.notifier_call = sc96281_shutdown_cb;
 	chip->shutdown_notifier.priority = 255;
-	register_reboot_notifier(&chip->shutdown_notifier);
+	ret = register_reboot_notifier(&chip->shutdown_notifier);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(chip->dev, sc96281_unregister_notifier, chip);
+	if (ret)
+		return ret;
 
 	ret = platform_class_wireless_register_ops(chip->rx_role, chip,
 						   &sc96281_wls_ops);
 	if (ret) {
 		mca_log_err("register ops fail\n");
-		goto err_dev;
+		return ret;
 	}
 
 	schedule_delayed_work(&chip->init_detect_work, msecs_to_jiffies(1000));
@@ -3627,10 +3604,6 @@ static int sc96281_charger_probe(struct i2c_client *client,
 
 	mca_log_err("sc96281 probe success!\n");
 	return ret;
-
-err_dev:
-	mca_log_err("sc96281 probe failed!\n");
-	return 0;
 }
 
 static int sc96281_suspend(struct device *dev)
@@ -3660,23 +3633,6 @@ static const struct dev_pm_ops sc96281_pm_ops = {
 	.suspend = sc96281_suspend,
 };
 
-static void sc96281_charger_remove(struct i2c_client *client)
-{
-	struct sc96281 *chip = i2c_get_clientdata(client);
-
-	mutex_destroy(&chip->i2c_rw_lock);
-	mutex_destroy(&chip->data_transfer_lock);
-	mutex_destroy(&chip->wireless_chg_int_lock);
-	mutex_destroy(&chip->wireless_enable_lock);
-
-	if (chip->irq_gpio > 0)
-		gpio_free(chip->irq_gpio);
-	if (chip->power_good_gpio > 0)
-		gpio_free(chip->power_good_gpio);
-
-	//devm_kfree(&client->dev, chip);
-}
-
 static void sc96281_charger_shutdown(struct i2c_client *client)
 {
 	//struct sc96281 *sc = i2c_get_clientdata(client);
@@ -3705,7 +3661,6 @@ static struct i2c_driver sc96281_wireless_charger_driver = {
         .pm     = &sc96281_pm_ops,
     },
     .probe      = sc96281_charger_probe,
-    .remove     = sc96281_charger_remove,
     .shutdown   = sc96281_charger_shutdown,
     .id_table	= sc96281_id,
 };
