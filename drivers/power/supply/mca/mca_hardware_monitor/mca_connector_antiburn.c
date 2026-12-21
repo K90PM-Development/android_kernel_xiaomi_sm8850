@@ -831,7 +831,8 @@ static int connector_antiburn_connect_cb(struct notifier_block *nb,
 
 	mca_log_info("usb connect, run monitor_work now\n");
 	cancel_delayed_work_sync(&conn->monitor_work);
-	mca_queue_delayed_work(&conn->monitor_work, ANTIBURN_V2_KICK_DELAY);
+	mca_queue_delayed_work(&conn->monitor_work,
+			       msecs_to_jiffies(ANTIBURN_V2_KICK_DELAY));
 	conn->monitor_interval = CONNECTOR_ANTIBURN_WORK_INTERVAL_FAST;
 
 	return 0;
@@ -951,12 +952,11 @@ static int connector_antiburn_probe(struct platform_device *pdev)
 	conn->debug_nb.notifier_call = connector_antiburn_debug_notifier_cb;
 	mca_event_block_notify_register(MCA_EVENT_TYPE_SUBPMIC_INFO,
 					&conn->debug_nb);
+	INIT_DELAYED_WORK(&conn->monitor_work,
+			  connector_antiburn_monitor_workfunc);
 	conn->connect_nb.notifier_call = connector_antiburn_connect_cb;
 	mca_event_block_notify_register(MCA_EVENT_TYPE_CHARGER_CONNECT,
 					&conn->connect_nb);
-
-	INIT_DELAYED_WORK(&conn->monitor_work,
-			  connector_antiburn_monitor_workfunc);
 	mca_queue_delayed_work(&conn->monitor_work,
 			       msecs_to_jiffies(conn->monitor_interval));
 
@@ -985,8 +985,6 @@ static void connector_antiburn_remove(struct platform_device *pdev)
 {
 	struct connector_antiburn *conn = platform_get_drvdata(pdev);
 
-	cancel_delayed_work(&conn->monitor_work);
-
 	if (conn->mos_ctrl_gpio >= 0) {
 		gpio_free(conn->mos_ctrl_gpio);
 		mca_log_info("remove mos ctrl gpio success\n");
@@ -996,6 +994,9 @@ static void connector_antiburn_remove(struct platform_device *pdev)
 					  &conn->thermal_board_nb);
 	mca_event_block_notify_unregister(MCA_EVENT_TYPE_CHARGER_CONNECT,
 					  &conn->connect_nb);
+	mca_event_block_notify_unregister(MCA_EVENT_TYPE_SUBPMIC_INFO,
+					  &conn->debug_nb);
+	cancel_delayed_work_sync(&conn->monitor_work);
 	devm_kfree(&pdev->dev, conn);
 }
 
