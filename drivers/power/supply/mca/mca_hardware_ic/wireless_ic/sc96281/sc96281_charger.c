@@ -2846,6 +2846,16 @@ static int sc96281_get_magnetic_case_flag(bool *flag, void *data)
 	return 0;
 }
 
+static int sc96281_set_tx_cust_operation(void *data)
+{
+	struct sc96281 *sc = data;
+	int ret;
+
+	ret = sc96281_rx_set_cust_cmd(sc, CUST_CMD_TX_CUST_OPERATION);
+	mca_log_info("set tx authen ret: %d\n", ret);
+	return 0;
+}
+
 static struct platform_class_wireless_ops sc96281_wls_ops = {
 	.wls_enable_reverse_chg = sc96281_enable_reverse_chg,
 	.wls_is_present = sc96281_is_present,
@@ -2859,6 +2869,7 @@ static struct platform_class_wireless_ops sc96281_wls_ops = {
 	.wls_switch_bridge = sc96281_switch_bridge,
 	.wls_get_brg_rect_mode = sc96281_get_brg_rect_mode,
 	.wls_get_magnetic_case_flag = sc96281_get_magnetic_case_flag,
+	.wls_set_tx_cust_operation = sc96281_set_tx_cust_operation,
 	.wls_get_fw_upgrade_fail_info = sc96281_get_fw_upgrade_fail_info,
 	.wls_get_rsv_eppmode_fail = sc96281_rx_get_rsv_eppmode_fail,
 	.wls_set_enable_mode = sc96281_set_enable_mode,

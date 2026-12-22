@@ -32,6 +32,15 @@
 #define REVERSE_PPE_TIMEOUT_TIMER (3 * 1000)
 #define REVERSE_PEN_DELAY_TIMER (10 * 1000)
 
+#define REVERSE_QUICK_CHG_TIMEING_DEFAULT 240
+#define REVERSE_QUICK_CHG_MIN_TEMP_DEFAULT 0
+#define REVERSE_QUICK_CHG_MAX_TEMP_DEFAULT 400
+#define REVERSE_QUICK_CHG_SOC_MIN 70
+#define REVERSE_QUICK_CHG_IBAT_MAX_MA 10000
+#define REVERSE_QUICK_CHG_MONITOR_START_MS 5000
+#define REVERSE_QUICK_CHG_MONITOR_INTERVAL_MS 1000
+#define REVERSE_QUICK_CHG_RECOVER_DELAY_MS 2500
+
 #define RX_CHECK_SUCCESS (1 << 0)
 #define TX_CHECK_SUCCESS (1 << 1)
 #define BOOT_CHECK_SUCCESS (1 << 2)
@@ -125,6 +134,7 @@ struct mca_wireless_rev_proc_data {
 	bool wls_sleep_fw_update;
 	bool wls_sleep_usb_insert;
 	bool otg_wls_mutex_active;
+	bool magnetic_case_flag;
 	int firmware_update_state;
 };
 
@@ -152,12 +162,18 @@ struct mca_wireless_revchg {
 	struct delayed_work user_enable_revchg_work;
 	struct delayed_work user_disable_revchg_work;
 	struct delayed_work otg_mutex_work;
+	struct delayed_work quick_revchg_monitor_work;
+	struct delayed_work to_quick_recover_work;
 
 	//dt config
 	int rev_boost_src;
 	int pen_ss_voltage;
 	int rev_boost_default;
 	int rev_boost_voltage;
+	int support_reverse_quick_charge;
+	int support_reverse_quick_timeing;
+	int quick_revchg_min_batt_temp;
+	int quick_revchg_max_batt_temp;
 	int support_tx_only;
 	bool otg_wls_mutex;
 
@@ -166,6 +182,8 @@ struct mca_wireless_revchg {
 	bool is_switching;
 	bool wait_for_reverse_test;
 	int force_stop;
+	int usb_present;
+	bool no_entry_quick_rev_charge_flag;
 	bool tx_timeout_flag;
 };
 

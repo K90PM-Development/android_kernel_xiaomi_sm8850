@@ -651,6 +651,47 @@ static int mca_wireless_rev_external_boost_config(int enable)
 	return ret;
 }
 
+static int mca_wireless_rev_charger_cp_config(int enable)
+{
+	struct mca_wireless_revchg *info = g_wls_rev_info;
+	static int old_ovp_vth;
+
+	if (!info)
+		return -1;
+
+	if (enable) {
+		platform_class_buckchg_ops_get_ovp_vth(MAIN_BUCK_CHARGER,
+						       &old_ovp_vth);
+		platform_class_buckchg_ops_set_ovp_vth(MAIN_BUCK_CHARGER, 0);
+		mca_log_info("enable cp reverse boost\n");
+		platform_class_cp_enable_ovpgate_with_check(
+			CP_ROLE_MASTER, REVCHG_TYPE, false);
+		platform_class_cp_enable_acdrv_manual(CP_ROLE_MASTER, true);
+		platform_class_cp_set_adjustadble_timeout(CP_ROLE_MASTER, 0);
+		platform_class_cp_set_mode(CP_ROLE_MASTER, CP_MODE_REVERSE_1_4);
+		platform_class_cp_set_qb(CP_ROLE_MASTER, true);
+		platform_class_cp_set_vout2out_uvp(CP_ROLE_MASTER, true);
+		platform_class_cp_set_charging_enable(CP_ROLE_MASTER, true);
+	} else {
+		mca_log_info("disable cp reverse boost\n");
+		platform_class_cp_set_charging_enable(CP_ROLE_MASTER, false);
+		platform_class_cp_set_qb(CP_ROLE_MASTER, false);
+		platform_class_cp_set_mode(CP_ROLE_MASTER, CP_MODE_FORWARD_2_1);
+		platform_class_cp_set_vout2out_uvp(CP_ROLE_MASTER, false);
+		platform_class_buckchg_ops_set_ovp_vth(MAIN_BUCK_CHARGER,
+						       old_ovp_vth);
+		platform_class_cp_enable_ovpgate_with_check(
+			CP_ROLE_MASTER, REVCHG_TYPE, true);
+		info->rev_boost_src = info->rev_boost_default;
+		mca_wireless_rev_charger_boost_config(false);
+		mca_strategy_func_process(STRATEGY_FUNC_TYPE_BASIC_WIRELESS,
+					  MCA_EVENT_WIRELESS_REVCHG_CP_CLOSE,
+					  0);
+	}
+
+	return 0;
+}
+
 static int mca_wireless_rev_firmware_update_boost_config(int enable)
 {
 	int ret = 0;
@@ -773,6 +814,18 @@ static int mca_wireless_rev_charge_config(int enable)
 		break;
 	case CHARGER_ADAPTER:
 		ret = mca_wireless_rev_charger_adapter_config(enable);
+		break;
+	case CP_REVERSE:
+		if (enable) {
+			mca_log_info(
+				"unreachable code, should not start boost config using CP_REVERSE\n");
+		} else {
+			mca_log_info(
+				"close cp reverse boost before disable cp reverse boost\n");
+			mca_wireless_rev_charger_cp_config(false);
+			cancel_delayed_work_sync(
+				&info->quick_revchg_monitor_work);
+		}
 		break;
 	default:
 		break;
@@ -1502,11 +1555,103 @@ static void mca_wireless_rev_otg_mutex_work(struct work_struct *work)
 		     info->proc_data.otg_wls_mutex_active);
 }
 
+static bool
+mca_wireless_quick_revchg_pre_check(struct mca_wireless_revchg *info)
+{
+	int batt_temp = 0, soc = 0;
+	int otg_boost_enable = 0, otg_gate_enable = 0;
+
+	if (!info->proc_data.reverse_chg_en) {
+		mca_log_info("reverse_chg_en is false\n");
+		return false;
+	}
+
+	(void)strategy_class_fg_ops_get_temperature(&batt_temp);
+	soc = strategy_class_fg_ops_get_soc();
+	(void)platform_class_buckchg_ops_get_otg_boost_enable_status(
+		MAIN_BUCK_CHARGER, &otg_boost_enable);
+	(void)platform_class_buckchg_ops_get_otg_gate_enable_status(
+		MAIN_BUCK_CHARGER, &otg_gate_enable);
+
+	mca_log_info(
+		"usb_present = %d, batt_temp = %d, soc = %d, otg_boost_enable = %d, otg_gate_enable = %d, no_entry_quick_rev_charge_flag = %d, magnetic_case_flag = %d\n",
+		info->usb_present, batt_temp, soc, otg_boost_enable,
+		otg_gate_enable, info->no_entry_quick_rev_charge_flag,
+		info->proc_data.magnetic_case_flag);
+
+	if (info->usb_present || otg_gate_enable || otg_boost_enable ||
+	    batt_temp > info->quick_revchg_max_batt_temp ||
+	    batt_temp <= info->quick_revchg_min_batt_temp ||
+	    soc < REVERSE_QUICK_CHG_SOC_MIN ||
+	    info->no_entry_quick_rev_charge_flag ||
+	    info->proc_data.magnetic_case_flag) {
+		mca_log_info("can't quick revchg\n");
+		return false;
+	}
+
+	mca_log_info("can quick revchg!\n");
+	return true;
+}
+
+static void
+mca_wireless_rev_quick_revchg_monitor_work(struct work_struct *work)
+{
+	struct mca_wireless_revchg *info = container_of(
+		work, struct mca_wireless_revchg,
+		quick_revchg_monitor_work.work);
+	static int ibat_high_cnt;
+	static int timing_num;
+	int ibat = 0;
+
+	if (!info->proc_data.reverse_chg_en)
+		return;
+
+	(void)strategy_class_fg_ops_get_current(&ibat);
+	ibat /= 1000;
+	if (ibat > REVERSE_QUICK_CHG_IBAT_MAX_MA)
+		ibat_high_cnt++;
+
+	if (mca_wireless_quick_revchg_pre_check(info) && ibat_high_cnt <= 1 &&
+	    timing_num < info->support_reverse_quick_timeing) {
+		timing_num++;
+		mca_log_info(
+			"loop wireless rev quick charge every 1s timing_num = %d\n",
+			timing_num);
+		schedule_delayed_work(
+			&info->quick_revchg_monitor_work,
+			msecs_to_jiffies(REVERSE_QUICK_CHG_MONITOR_INTERVAL_MS));
+		return;
+	}
+
+	mca_log_info("switch to normal revchg\n");
+	ibat_high_cnt = 0;
+	timing_num = 0;
+	info->no_entry_quick_rev_charge_flag = true;
+	schedule_delayed_work(
+		&info->to_quick_recover_work,
+		msecs_to_jiffies(REVERSE_QUICK_CHG_RECOVER_DELAY_MS));
+	schedule_delayed_work(&info->rev_update_to_boost_work, 0);
+}
+
+static void
+mca_wireless_rev_charge_to_quick_recover_work(struct work_struct *work)
+{
+	struct mca_wireless_revchg *info = container_of(
+		work, struct mca_wireless_revchg, to_quick_recover_work.work);
+
+	info->no_entry_quick_rev_charge_flag = false;
+	mca_log_info("to quick recover work\n");
+}
+
 static void mca_wireless_rev_init_work(struct mca_wireless_revchg *info)
 {
 	INIT_DELAYED_WORK(&info->monitor_work, mca_wireless_rev_monitor_work);
 	INIT_DELAYED_WORK(&info->otg_mutex_work,
 			  mca_wireless_rev_otg_mutex_work);
+	INIT_DELAYED_WORK(&info->quick_revchg_monitor_work,
+			  mca_wireless_rev_quick_revchg_monitor_work);
+	INIT_DELAYED_WORK(&info->to_quick_recover_work,
+			  mca_wireless_rev_charge_to_quick_recover_work);
 	INIT_DELAYED_WORK(&info->reverse_charge_config_work,
 			  mca_wireless_rev_charge_config_work);
 	INIT_DELAYED_WORK(&info->tx_ping_timeout_work,
@@ -1601,11 +1746,24 @@ static void mca_wireless_reverse_chg_handler(struct mca_wireless_revchg *info)
 		if (!info->tx_timeout_flag)
 			cancel_delayed_work_sync(
 				&info->tx_transfer_timeout_work);
+		platform_class_wireless_get_magnetic_case_flag(
+			WIRELESS_ROLE_MASTER,
+			&info->proc_data.magnetic_case_flag);
 		platform_class_update_tx_magnetic_case_status(
 			WIRELESS_ROLE_MASTER);
+		if (info->support_reverse_quick_charge &&
+		    mca_wireless_quick_revchg_pre_check(info)) {
+			mca_log_info("tx enter cust operation\n");
+			platform_class_wireless_set_tx_cust_operation(
+				WIRELESS_ROLE_MASTER);
+		}
 		mca_log_info("RTX_INT_GET_RX: get rx!\n");
 		break;
 	case RTX_INT_CEP_TIMEOUT:
+		if (info->support_reverse_quick_charge &&
+		    info->rev_boost_src == CP_REVERSE)
+			schedule_delayed_work(&info->rev_update_to_boost_work,
+					      0);
 		info->proc_data.reverse_chg_sts = REVERSE_STATE_WAITPING;
 		len = snprintf(event, MCA_EVENT_NOTIFY_SIZE,
 			       "POWER_SUPPLY_REVERSE_CHG_STATE=%d",
@@ -1629,6 +1787,12 @@ static void mca_wireless_reverse_chg_handler(struct mca_wireless_revchg *info)
 		mca_log_info("RTX_INT_CEP_TIMEOUT: tx ping timeout!\n");
 		break;
 	case RTX_INT_EPT:
+		if (info->support_reverse_quick_charge &&
+		    info->rev_boost_src == CP_REVERSE) {
+			mca_log_info("disable cp reverse boost\n");
+			schedule_delayed_work(&info->rev_update_to_boost_work,
+					      0);
+		}
 		schedule_delayed_work(
 			&info->tx_ping_timeout_work,
 			msecs_to_jiffies(REVERSE_PING_TIMEOUT_TIMER));
@@ -1749,6 +1913,21 @@ static void mca_wireless_reverse_chg_handler(struct mca_wireless_revchg *info)
 		break;
 	case RTX_INT_ENABLE_REV_CP_MODE:
 		mca_log_info("RTX_INT_ENABLE_REV_CP_MODE\n");
+		if (info->proc_data.wireless_reverse_closing) {
+			mca_log_info(
+				"RTX_INT_ENABLE_REV_CP_MODE: wireless_reverse_closing = true\n");
+			break;
+		}
+		if (info->support_reverse_quick_charge &&
+		    mca_wireless_quick_revchg_pre_check(info)) {
+			mca_log_info("enable cp reverse boost\n");
+			info->rev_boost_src = CP_REVERSE;
+			mca_wireless_rev_charger_cp_config(true);
+			schedule_delayed_work(
+				&info->quick_revchg_monitor_work,
+				msecs_to_jiffies(
+					REVERSE_QUICK_CHG_MONITOR_START_MS));
+		}
 		break;
 	case RTX_INT_DISABLE_REV_CP_MODE:
 		mca_log_info("RTX_INT_DISABLE_REV_CP_MODE\n");
@@ -1917,6 +2096,7 @@ mca_wireless_rev_process_usb_plug_change(int value,
 	bool usb_present = false;
 
 	usb_present = value;
+	info->usb_present = usb_present;
 	if (!info->proc_data.wls_sleep_fw_update && usb_present) {
 		if (info->is_switching)
 			info->rev_boost_src = CHARGER_ADAPTER;
@@ -2381,6 +2561,17 @@ static int mca_wireless_rev_parse_dt(struct mca_wireless_revchg *info)
 	(void)mca_parse_dts_u32(node, "rev_boost_voltage",
 				&info->rev_boost_voltage,
 				MCA_WLS_REV_CHG_VOLTAGE_DEFAULT);
+	(void)mca_parse_dts_u32(node, "support_reverse_quick_charge",
+				&info->support_reverse_quick_charge, 0);
+	(void)mca_parse_dts_u32(node, "support_reverse_quick_timeing",
+				&info->support_reverse_quick_timeing,
+				REVERSE_QUICK_CHG_TIMEING_DEFAULT);
+	(void)mca_parse_dts_u32(node, "quick_revchg_min_batt_temp",
+				&info->quick_revchg_min_batt_temp,
+				REVERSE_QUICK_CHG_MIN_TEMP_DEFAULT);
+	(void)mca_parse_dts_u32(node, "quick_revchg_max_batt_temp",
+				&info->quick_revchg_max_batt_temp,
+				REVERSE_QUICK_CHG_MAX_TEMP_DEFAULT);
 	(void)mca_parse_dts_u32(node, "support-tx-only", &info->support_tx_only,
 				0);
 	info->otg_wls_mutex = of_property_read_bool(node, "otg-wls-mutex");
@@ -2485,6 +2676,12 @@ static const struct of_device_id match_table[] = {
 
 static void mca_wireless_revchg_remove(struct platform_device *pdev)
 {
+	struct mca_wireless_revchg *info = platform_get_drvdata(pdev);
+
+	if (info) {
+		cancel_delayed_work_sync(&info->quick_revchg_monitor_work);
+		cancel_delayed_work_sync(&info->to_quick_recover_work);
+	}
 	strategy_wireless_rev_remove_group(&pdev->dev);
 }
 

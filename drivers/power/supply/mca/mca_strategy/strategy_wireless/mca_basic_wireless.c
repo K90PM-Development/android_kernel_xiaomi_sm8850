@@ -3184,6 +3184,30 @@ static int strategy_wireless_process_event(int event, int value, void *data)
 				MIEVENT_STATE_END,
 				CHARGE_DFX_WLS_MAGNETIC_CASE_ATTACH);
 		break;
+	case MCA_EVENT_WIRELESS_REVCHG_CP_CLOSE: {
+		int input_suspend, chg_en, chgr_stat = 0;
+
+		mca_log_info("wls revchg cp closed\n");
+		input_suspend = mca_get_effective_result(
+			info->wls_input_suspend_voter);
+		if (!input_suspend &&
+		    info->proc_data.chgr_stage != WLS_FULL_MODE) {
+			(void)platform_class_buckchg_ops_get_chg_status(
+				MAIN_BUCK_CHARGER, &chgr_stat);
+			chg_en = mca_get_effective_result(
+				info->chg_enable_voter);
+			if (chg_en &&
+			    chgr_stat == CHARGER_STATUS_CHARGING_DISABLED) {
+				platform_class_buckchg_ops_set_chg(
+					MAIN_BUCK_CHARGER, false);
+				platform_class_buckchg_ops_set_chg(
+					MAIN_BUCK_CHARGER, true);
+				mca_log_info(
+					"recover wireless buck charging\n");
+			}
+		}
+		break;
+	}
 	default:
 		break;
 	}

@@ -2247,6 +2247,43 @@ static int ops_cp_set_revchg(bool enable, void *data)
 	return -1;
 }
 
+static void sc8581_set_key(struct sc8581_device *bq, bool enable)
+{
+	u8 val = 0;
+	int i;
+
+	for (i = 0; i < 10; i++) {
+		cp_read_byte(bq->client, 0x76, &val);
+		mca_log_info("%s register 0x76 = 0x%x\n", bq->log_tag, val);
+		if (enable && (val & 0x01)) {
+			mca_log_info("%s enter key mode\n", bq->log_tag);
+			return;
+		}
+		if (!enable && !(val & 0x01)) {
+			mca_log_info("%s exit key mode\n", bq->log_tag);
+			return;
+		}
+		cp_write_byte(bq->client, 0x76, 0x44);
+		cp_write_byte(bq->client, 0x76, 0x41);
+		cp_write_byte(bq->client, 0x76, 0x47);
+		cp_write_byte(bq->client, 0x76, 0x41);
+		cp_write_byte(bq->client, 0x76, 0x4d);
+		cp_write_byte(bq->client, 0x76, 0x41);
+	}
+}
+
+static int ops_cp_set_vout2out_uvp(bool en, void *data)
+{
+	struct sc8581_device *bq = (struct sc8581_device *)data;
+
+	sc8581_set_key(bq, true);
+	cp_write_byte(bq->client, 0x84, en ? 0x03 : 0x00);
+	sc8581_set_key(bq, false);
+	mca_log_info("cp set vout2out uvp high: %d\n", en);
+
+	return 0;
+}
+
 static struct platform_class_cp_ops sc8581_chg_ops = {
 	.cp_set_enable = ops_cp_enable_charge,
 	.cp_get_enabled = ops_cp_get_charge_enable,
@@ -2282,6 +2319,7 @@ static struct platform_class_cp_ops sc8581_chg_ops = {
 	.cp_get_tdie = ops_cp_get_tdie,
 	.cp_set_qb = ops_cp_enable_qb,
 	.cp_set_pmid2outuvp_th = ops_cp_set_pmid2outuvp_th,
+	.cp_set_vout2out_uvp = ops_cp_set_vout2out_uvp,
 	.cp_set_rcp = ops_cp_set_rcp,
 };
 

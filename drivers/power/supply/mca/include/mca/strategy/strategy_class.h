@@ -66,6 +66,7 @@ enum mca_wls_boost_src {
 	PMIC_HBOOST,
 	EXTERNAL_BOOST,
 	CHARGER_ADAPTER,
+	CP_REVERSE,
 	BOOST_SRC_MAX,
 };
 
