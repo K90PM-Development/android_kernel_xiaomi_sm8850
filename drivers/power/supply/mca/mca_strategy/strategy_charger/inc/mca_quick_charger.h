@@ -76,6 +76,10 @@
 #define MCA_QUICK_CHG_ADP_IBUS_COMP_DEFAULT 100
 #define MCA_QUICK_CHG_VSTEP_CYCLE_THR 800
 #define MCA_QUICK_CHG_VSTEP_VBAT_GAP_THR 100
+#define MCA_QUICK_CHG_OVP_MONITOR_INTERVAL 100
+#define MCA_QUICK_CHG_DROP_FV_VALUE_DEFAULT 20
+#define MCA_QUICK_CHG_OVP_HIGH_CYCLE_THR 801
+#define MCA_QUICK_CHG_OVP_LOW_CYCLE_THR 301
 #define MCA_QUICK_CHG_PPS_BOOST_FCC_CURR_TH 11000
 #define MCA_QUICK_CHG_TERM_CURR_DEFAULT 565
 #define MCA_QUICK_CHG_TERM_VOLT_DEFAULT 4480
@@ -232,6 +236,32 @@ struct mca_quick_charge_volt_step_para {
 	int cur_gap;
 	int vbat_gap;
 	int vstep_ratio;
+};
+
+#define DROP_FCC_PARA_MAX_GROUP 4
+enum mca_quick_charge_drop_fcc_ele {
+	MCA_QUICK_CHG_DROP_FCC_CYCLE = 0,
+	MCA_QUICK_CHG_DROP_FCC_STEP,
+	MCA_QUICK_CHG_DROP_FCC_MAX,
+};
+
+struct mca_quick_charge_drop_fcc_para {
+	int cycle_count;
+	int drop_curr;
+};
+
+#define ENABLE_CP_PARA_MAX_GROUP 4
+enum mca_quick_charge_enable_cp_ele {
+	MCA_QUICK_CHG_ENABLE_CP_CYCLE = 0,
+	MCA_QUICK_CHG_ENABLE_CP_VBAT_GAP,
+	MCA_QUICK_CHG_ENABLE_CP_SOC_THR,
+	MCA_QUICK_CHG_ENABLE_CP_MAX,
+};
+
+struct mca_quick_charge_enable_cp_para {
+	int cycle_count;
+	int vbat_gap;
+	int soc_thr;
 };
 
 /* single cp limit para */
@@ -440,6 +470,9 @@ struct mca_quick_charge_process_data {
 	int sw_ocp_curr;
 	bool cp_iic_ok;
 	bool stop_charging;
+	bool is_cuktech;
+	bool ovp_monitor_stop;
+	int decrease_fcc_sum;
 };
 
 struct mca_quick_charge_sysfs_data {
@@ -471,6 +504,7 @@ struct mca_quick_charge_info {
 	struct delayed_work monitor_work;
 	struct delayed_work pps_ptf_work;
 	struct delayed_work vfc_work;
+	struct delayed_work ovp_monitor_work;
 	struct notifier_block shutdown_notifier;
 	struct mutex data_lock;
 	struct mca_votable *voter[MCA_QUICK_CHG_CH_MAX * CHG_MODE_MAX];
@@ -544,6 +578,16 @@ struct mca_quick_charge_info {
 	int vstep_dec_para_size;
 	struct mca_quick_charge_volt_step_para vstep_para[VSTEP_PARA_MAX_GROUP];
 	struct mca_quick_charge_volt_step_para vstep_dec_para[VSTEP_PARA_MAX_GROUP];
+	int drop_fv_cycle;
+	int drop_fv_value;
+	int cycle_count;
+	int ovp_count;
+	int drop_fcc_para_size;
+	struct mca_quick_charge_drop_fcc_para
+		drop_fcc_para[DROP_FCC_PARA_MAX_GROUP];
+	int enable_cp_para_size;
+	struct mca_quick_charge_enable_cp_para
+		enable_cp_para[ENABLE_CP_PARA_MAX_GROUP];
 	struct mca_quick_charge_batt_para_info batt_para[FG_IC_MAX];
 	struct mca_quick_charge_batt_para_info base_flip_para[FG_SITE_MAX];
 	struct mca_quick_charge_vfc_para vfc_para;

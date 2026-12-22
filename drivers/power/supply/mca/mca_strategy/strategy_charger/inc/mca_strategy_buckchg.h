@@ -84,6 +84,18 @@
 #define FULL_REPLUG_LIMIT_RAWSOC_TH 9900
 #define BUCKCHG_OK_TO_HIGH_IBAT_RAWSOC_TH 9600
 
+#define ALLOW_START_FFC_BATT_SOC_MAX_GROUP 4
+enum allow_start_ffc_batt_soc_ele {
+	ALLOW_START_FFC_CYCLE_COUNT = 0,
+	ALLOW_START_FFC_SOC_THR,
+	ALLOW_START_FFC_ELE_MAX,
+};
+
+struct allow_start_ffc_batt_soc_para {
+	int cycle_count;
+	int soc_thr;
+};
+
 enum usbin_wlsrevchg_type {
 	REV_USBIN_TYPE_PPS = 0,
 	REV_USBIN_TYPE_OTHER,
@@ -193,6 +205,14 @@ struct strategy_buckchg_dev {
 	int sw_cv_fv_step;
 	int sw_cv_fcc_limit_buffer;
 	int allow_start_ffc_batt_soc_thr;
+	struct allow_start_ffc_batt_soc_para
+		allow_start_ffc_soc_para[ALLOW_START_FFC_BATT_SOC_MAX_GROUP];
+	int allow_start_ffc_soc_para_size;
+	unsigned int default_icl;
+	int support_pps_100w;
+	int drop_fv_cycle;
+	bool pd_authing_default_icl;
+	bool support_sw_aicl;
 	int curr_terminate_compensation;
 	int ffc_terminated_by_cp;
 	/* proc */

@@ -414,6 +414,28 @@ int protocol_class_pd_get_adapter_svid(unsigned int port_num, unsigned int *adap
 }
 EXPORT_SYMBOL(protocol_class_pd_get_adapter_svid);
 
+int protocol_class_pd_get_usb_vendor_id(unsigned int port_num, unsigned int *vendor_id)
+{
+	struct protocol_class_pd_ops_data *temp_data = protocol_class_pd_get_ops_data(port_num);
+
+	if (protocol_class_pd_invalid_ops(temp_data, protocol_pd_get_usb_vendor_id))
+		return -1;
+
+	return temp_data->ops->protocol_pd_get_usb_vendor_id(vendor_id, temp_data->data);
+}
+EXPORT_SYMBOL(protocol_class_pd_get_usb_vendor_id);
+
+int protocol_class_pd_get_product_vdo(unsigned int port_num, unsigned int *product_vdo)
+{
+	struct protocol_class_pd_ops_data *temp_data = protocol_class_pd_get_ops_data(port_num);
+
+	if (protocol_class_pd_invalid_ops(temp_data, protocol_pd_get_product_vdo))
+		return -1;
+
+	return temp_data->ops->protocol_pd_get_product_vdo(product_vdo, temp_data->data);
+}
+EXPORT_SYMBOL(protocol_class_pd_get_product_vdo);
+
 int protocol_class_pd_request_vdm_cmd(unsigned int port_num, enum uvdm_state cmd,
 	unsigned int *data, unsigned int data_len)
 {

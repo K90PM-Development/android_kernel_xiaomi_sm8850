@@ -235,6 +235,44 @@ static void strategy_buckchg_parse_dt(struct strategy_buckchg_dev *info)
 	mca_parse_dts_u32(info->dev->of_node, "allow_start_ffc_batt_soc_thr",
 			  &info->allow_start_ffc_batt_soc_thr,
 			  ALLOW_START_FFC_BATT_SOC_THR);
+	{
+		int data[ALLOW_START_FFC_BATT_SOC_MAX_GROUP *
+			 ALLOW_START_FFC_ELE_MAX] = { 0 };
+		int len, row;
+
+		len = mca_parse_dts_string_array(
+			info->dev->of_node, "allow_start_ffc_batt_soc_para",
+			data, ALLOW_START_FFC_BATT_SOC_MAX_GROUP,
+			ALLOW_START_FFC_ELE_MAX);
+		if (len > 0 && (len % ALLOW_START_FFC_ELE_MAX) == 0) {
+			info->allow_start_ffc_soc_para_size =
+				len / ALLOW_START_FFC_ELE_MAX;
+			for (row = 0; row < info->allow_start_ffc_soc_para_size;
+			     row++) {
+				int col = row * ALLOW_START_FFC_ELE_MAX;
+
+				info->allow_start_ffc_soc_para[row].cycle_count =
+					data[col + ALLOW_START_FFC_CYCLE_COUNT];
+				info->allow_start_ffc_soc_para[row].soc_thr =
+					data[col + ALLOW_START_FFC_SOC_THR];
+			}
+		} else {
+			info->allow_start_ffc_soc_para[0].cycle_count = 65535;
+			info->allow_start_ffc_soc_para[0].soc_thr =
+				info->allow_start_ffc_batt_soc_thr;
+			info->allow_start_ffc_soc_para_size = 1;
+		}
+	}
+	mca_parse_dts_u32(info->dev->of_node, "default_icl", &info->default_icl,
+			  STATEGY_INPUT_DEFAULT_VALUE);
+	mca_parse_dts_u32(info->dev->of_node, "support_pps_100w",
+			  &info->support_pps_100w, 0);
+	mca_parse_dts_u32(info->dev->of_node, "drop_fv_cycle",
+			  &info->drop_fv_cycle, 0);
+	info->pd_authing_default_icl = of_property_read_bool(
+		info->dev->of_node, "pd_authing_default_icl");
+	info->support_sw_aicl =
+		of_property_read_bool(info->dev->of_node, "support_sw_aicl");
 	mca_parse_dts_u32(info->dev->of_node, "curr_terminate_compensation",
 			  &info->curr_terminate_compensation, 0);
 	mca_parse_dts_u32(info->dev->of_node, "ffc_terminated_by_cp",
@@ -834,8 +872,9 @@ strategy_buckchg_reset_charge_para(struct strategy_buckchg_dev *info)
 
 	mca_vote(info->buck_9v_in_voter, "wire_chg_type", true,
 		 STATEGY_INPUT_DEFAULT_VALUE);
-	mca_vote(info->input_limit_voter, "icl_limit", true,
-		 STATEGY_INPUT_DEFAULT_VALUE);
+	mca_vote(info->input_limit_voter, "pd_auth", false, 0);
+	mca_vote(info->input_voltage_voter, "pd_auth", false, 0);
+	mca_vote(info->input_limit_voter, "sw_aicl", false, 0);
 
 	mca_vote(info->buck_9v_in_voter, "pmic_inductor", false, 0);
 	mca_vote(info->buck_5v_in_voter, "pmic_inductor", false, 0);
@@ -1014,14 +1053,18 @@ strategy_buckchg_process_type_change(int value,
 	mca_log_info("verify_process_end: %d\n", info->verify_process_end);
 	if (info->proc_data.real_type == XM_CHARGER_TYPE_PD) {
 		if (!info->verify_process_end && (u64)ts.tv_sec > 60) {
-			mca_vote(info->input_limit_voter, "icl_limit", true,
-				 STATEGY_INPUT_DEFAULT_VALUE);
+			int icl = info->pd_authing_default_icl ?
+					  info->default_icl :
+					  1000;
+
+			mca_vote(info->input_limit_voter, "pd_auth", true, icl);
+			mca_vote(info->input_voltage_voter, "pd_auth", true, 0);
 			schedule_delayed_work(&info->check_pd_secret_work,
 					      msecs_to_jiffies(10000));
 		}
 	} else {
-		mca_vote(info->input_limit_voter, "icl_limit", false,
-			 STATEGY_INPUT_DEFAULT_VALUE);
+		mca_vote(info->input_limit_voter, "pd_auth", false, 0);
+		mca_vote(info->input_voltage_voter, "pd_auth", false, 0);
 	}
 }
 
@@ -1438,9 +1481,11 @@ static int strategy_buckchg_process_event(int event, int value, void *data)
 		mca_log_info("receive pd verify process end event, value %d\n",
 			     value);
 		info->verify_process_end = value;
-		if (info->verify_process_end)
-			mca_vote(info->input_limit_voter, "icl_limit", false,
-				 STATEGY_INPUT_DEFAULT_VALUE);
+		if (info->verify_process_end) {
+			mca_vote(info->input_limit_voter, "pd_auth", false, 0);
+			mca_vote(info->input_voltage_voter, "pd_auth", false,
+				 0);
+		}
 		break;
 	case MCA_EVENT_CC_SHORT_VBUS:
 		if (value)
@@ -1525,6 +1570,29 @@ static int strategy_buckchg_process_event(int event, int value, void *data)
 	return 0;
 }
 
+static bool
+strategy_buckchg_is_support_pps_100w(struct strategy_buckchg_dev *info)
+{
+	const struct mca_hwid *hwid;
+
+	if (!info)
+		return false;
+
+	if (info->is_eu_model || info->support_pps_100w == 3)
+		return true;
+
+	hwid = mca_get_hwid_info();
+	if (!hwid)
+		return false;
+
+	if (info->support_pps_100w == 2)
+		return hwid->country_version != 0;
+	if (info->support_pps_100w == 1)
+		return hwid->country_version == 0;
+
+	return false;
+}
+
 static int strategy_buckchg_get_status(int status, void *value, void *data)
 {
 	struct strategy_buckchg_dev *info = (struct strategy_buckchg_dev *)data;
@@ -1552,6 +1620,9 @@ static int strategy_buckchg_get_status(int status, void *value, void *data)
 		break;
 	case STRATEGY_STATUS_TYPE_IBUS:
 		*cur_val = info->proc_data.ibus;
+		break;
+	case STRATEGY_STATUS_TYPE_SUPPORT_PPS_100W:
+		*cur_val = strategy_buckchg_is_support_pps_100w(info) ? 1 : 0;
 		break;
 	default:
 		return -1;
@@ -1980,9 +2051,15 @@ static void strategy_buck_update_req_volt(struct strategy_buckchg_dev *info)
 	case XM_CHARGER_TYPE_HVDCP3P5:
 		mca_vote(info->input_voltage_voter, "real_type", true, 1);
 		break;
+	case XM_CHARGER_TYPE_PD_VERIFY:
+		if (mca_strategy_is_support_pps_100w()) {
+			mca_vote(info->input_voltage_voter, "real_type", true,
+				 0);
+			break;
+		}
+		fallthrough;
 	case XM_CHARGER_TYPE_PD:
 	case XM_CHARGER_TYPE_PPS:
-	case XM_CHARGER_TYPE_PD_VERIFY:
 		if (info->proc_data.is_pd_9v)
 			mca_vote(info->input_voltage_voter, "real_type", true,
 				 1);
@@ -2253,47 +2330,76 @@ strategy_buckchg_enable_fast_charge_mode(struct strategy_buckchg_dev *info,
 		}
 	}
 
-	mca_log_info("allow_start_ffc_batt_soc_thr: %d\n",
-		     info->allow_start_ffc_batt_soc_thr);
+	{
+		int cycle_count = 0;
+		int soc_thr = ALLOW_START_FFC_BATT_SOC_THR;
+		int i;
 
-	if (info->proc_data.real_type == XM_CHARGER_TYPE_PPS) {
-		if (info->ffc_terminated_by_cp)
-			(void)mca_strategy_func_get_status(
-				STRATEGY_FUNC_TYPE_QUICK_CHARGE,
-				STRATEGY_STATUS_TYPE_QC_IBAT_MAX, &fcc);
-
-		mca_log_info("batt_temp = %d, soc = %d, fcc = %d\n", batt_temp,
-			     soc, fcc);
-
-		if (soc < FFC_START_BATT_SOC_THR && !fastcharge_mode &&
-		    batt_temp >= info->ffc_temp_low &&
-		    batt_temp <= info->ffc_temp_high && info->batt_auth) {
-			strategy_class_fg_set_fastcharge(true);
-			mca_log_info("buck charger enable fast charge mode\n");
-		} else if (batt_temp < info->ffc_temp_low ||
-			   batt_temp > info->ffc_temp_high) {
-			strategy_class_fg_set_fastcharge(false);
-			mca_log_info("buck charger disable fast charge mode\n");
-		} else if (fastcharge_mode &&
-			   soc >= info->allow_start_ffc_batt_soc_thr &&
-			   fcc <= iterm + info->curr_terminate_compensation) {
-			if (info->support_base_flip || info->base_flip_same) {
-				const char *client = mca_get_effective_client(
-					info->charge_limit_voter);
-
-				if (client && !strcmp(client, "fcc_limit")) {
-					mca_log_info(
-						"client_srt:%s is pmic + cp charging, skip\n",
-						client);
-					return;
-				}
-			}
-
-			strategy_class_fg_set_fastcharge(false);
-			mca_strategy_func_process(STRATEGY_FUNC_TYPE_QUICK_CHARGE,
-						  MCA_EVENT_FCC_TOO_LOW, 0);
+		(void)strategy_class_fg_ops_get_cyclecount(&cycle_count);
+		if (info->drop_fv_cycle > 0 &&
+		    cycle_count >= info->drop_fv_cycle) {
 			mca_log_info(
-				"buck charger disable fast charge mode by fcc too low\n");
+				"cyclecount over %d, no need to recover fcc\n",
+				info->drop_fv_cycle);
+			return;
+		}
+
+		for (i = 0; i < info->allow_start_ffc_soc_para_size; i++) {
+			if (cycle_count <
+			    info->allow_start_ffc_soc_para[i].cycle_count) {
+				soc_thr = info->allow_start_ffc_soc_para[i]
+						  .soc_thr;
+				break;
+			}
+		}
+
+		mca_log_info("allow_start_ffc_batt_soc_thr: %d\n", soc_thr);
+
+		if (info->proc_data.real_type == XM_CHARGER_TYPE_PPS) {
+			if (info->ffc_terminated_by_cp)
+				(void)mca_strategy_func_get_status(
+					STRATEGY_FUNC_TYPE_QUICK_CHARGE,
+					STRATEGY_STATUS_TYPE_QC_IBAT_MAX, &fcc);
+
+			mca_log_info("batt_temp = %d, soc = %d, fcc = %d\n",
+				     batt_temp, soc, fcc);
+
+			if (soc < FFC_START_BATT_SOC_THR && !fastcharge_mode &&
+			    batt_temp >= info->ffc_temp_low &&
+			    batt_temp <= info->ffc_temp_high &&
+			    info->batt_auth) {
+				strategy_class_fg_set_fastcharge(true);
+				mca_log_info(
+					"buck charger enable fast charge mode\n");
+			} else if (batt_temp < info->ffc_temp_low ||
+				   batt_temp > info->ffc_temp_high) {
+				strategy_class_fg_set_fastcharge(false);
+				mca_log_info(
+					"buck charger disable fast charge mode\n");
+			} else if (fastcharge_mode && soc >= soc_thr &&
+				   fcc <= iterm + info->curr_terminate_compensation) {
+				if (info->support_base_flip ||
+				    info->base_flip_same) {
+					const char *client =
+						mca_get_effective_client(
+							info->charge_limit_voter);
+
+					if (client &&
+					    !strcmp(client, "fcc_limit")) {
+						mca_log_info(
+							"client_srt:%s is pmic + cp charging, skip\n",
+							client);
+						return;
+					}
+				}
+
+				strategy_class_fg_set_fastcharge(false);
+				mca_strategy_func_process(
+					STRATEGY_FUNC_TYPE_QUICK_CHARGE,
+					MCA_EVENT_FCC_TOO_LOW, 0);
+				mca_log_info(
+					"buck charger disable fast charge mode by fcc too low\n");
+			}
 		}
 	}
 }
@@ -2494,6 +2600,38 @@ static void strategy_buckchg_debug_soc_limit(struct strategy_buckchg_dev *info,
 				  MCA_EVENT_DEBUG_CTRL_SOC_LIMIT, en);
 }
 
+static void
+strategy_buckchg_check_sw_aicl(struct strategy_buckchg_dev *info)
+{
+	int icl;
+
+	if (!info->support_sw_aicl ||
+	    info->proc_data.real_type != XM_CHARGER_TYPE_DCP)
+		return;
+
+	icl = mca_get_effective_result(info->input_limit_voter);
+	while (icl > 300) {
+		int collapse = 0;
+		int new_icl;
+
+		platform_class_buckchg_ops_get_usbin_collapse_rt_sts(
+			MAIN_BUCK_CHARGER, &collapse);
+		platform_class_buckchg_ops_get_bus_volt(MAIN_BUCK_CHARGER,
+							&info->proc_data.vbus);
+		if (!collapse && (info->proc_data.vbus / 1000) >= info->aicl_thd)
+			break;
+
+		new_icl = max(icl, 500) - 200;
+		mca_vote(info->input_limit_voter, "sw_aicl", true, new_icl);
+		mca_log_info(
+			"usbin_collapse_rt_sts: %d, vbus: %d, aicl_thd: %d, input_limit: %d\n",
+			collapse, info->proc_data.vbus, info->aicl_thd,
+			new_icl);
+		msleep(100);
+		icl = mca_get_effective_result(info->input_limit_voter);
+	}
+}
+
 static void strategy_buckchg_monitor_workfunc(struct work_struct *work)
 {
 	struct strategy_buckchg_dev *info = container_of(
@@ -2568,6 +2706,7 @@ qc_status:
 	strategy_buckchg_check_non_compliant_qc_charger(info);
 	strategy_buckchg_update_aicl_cfg(info);
 	strategy_buckchg_update_aicl_restart(info);
+	strategy_buckchg_check_sw_aicl(info);
 	strategy_buckchg_cp_to_pmic_decrease_vterm(info);
 	if (info->proc_data.chg_status == MCA_BUCK_CHG_STS_CHARGING) {
 		if (info->support_pmic_vterm_dynamics_adjust &&
@@ -3069,11 +3208,11 @@ static void strategy_buckchg_check_pdsecret_workfunc(struct work_struct *work)
 		work, struct strategy_buckchg_dev, check_pd_secret_work.work);
 
 	if (!info->verify_process_end) {
-		mca_vote(info->input_limit_voter, "icl_limit", false,
-			 STATEGY_INPUT_DEFAULT_VALUE);
+		mca_vote(info->input_limit_voter, "pd_auth", false, 0);
+		mca_vote(info->input_voltage_voter, "pd_auth", false, 0);
 		info->verify_process_end = 1;
 		mca_log_info(
-			"cancel icl_limit vote and pd_end flag when using pd charger\n");
+			"cancel pd_auth vote when using pd charger\n");
 	}
 }
 

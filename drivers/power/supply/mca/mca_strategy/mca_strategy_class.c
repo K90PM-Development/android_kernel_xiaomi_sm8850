@@ -99,7 +99,8 @@ bool mca_strategy_is_support_pps_100w(void)
 	if (!temp_data || !temp_data->get_func)
 		return false;
 
-	temp_data->get_func(18, &val, temp_data->data);
+	temp_data->get_func(STRATEGY_STATUS_TYPE_SUPPORT_PPS_100W, &val,
+			    temp_data->data);
 	return val == 1;
 }
 EXPORT_SYMBOL(mca_strategy_is_support_pps_100w);

@@ -85,6 +85,8 @@ struct protocol_class_pd_ops {
 	int (*protocol_pd_get_cap)(int cap_type, struct adapter_power_cap *tacap, void *data);
 	int (*protocol_pd_get_adapter_id)(unsigned int *adapter_id, void *data);
 	int (*protocol_pd_get_adapter_svid)(unsigned int *adapter_svid, void *data);
+	int (*protocol_pd_get_usb_vendor_id)(unsigned int *vendor_id, void *data);
+	int (*protocol_pd_get_product_vdo)(unsigned int *product_vdo, void *data);
 	int (*protocol_pd_request_vdm_cmd)(enum uvdm_state cmd, unsigned int *data,
 		unsigned int data_len, void *priv);
 	int (*protocol_pd_get_vdm_cmd)(int *cmd, struct usbpd_vdm_data *vdm_data, void *data);
@@ -140,6 +142,8 @@ int protocol_class_pd_get_pd_typec_accessory_mode(unsigned int port_num, int *ty
 int protocol_class_pd_get_cap(unsigned int port_num, int cap_type, struct adapter_power_cap *tacap);
 int protocol_class_pd_get_adapter_id(unsigned int port_num, unsigned int *adapter_id);
 int protocol_class_pd_get_adapter_svid(unsigned int port_num, unsigned int *adapter_svid);
+int protocol_class_pd_get_usb_vendor_id(unsigned int port_num, unsigned int *vendor_id);
+int protocol_class_pd_get_product_vdo(unsigned int port_num, unsigned int *product_vdo);
 int protocol_class_pd_request_vdm_cmd(unsigned int port_num, enum uvdm_state cmd,
 	unsigned int *data, unsigned int data_len);
 int protocol_class_pd_get_vdm_cmd(unsigned int port_num, int *cmd, struct usbpd_vdm_data *vdm_data);

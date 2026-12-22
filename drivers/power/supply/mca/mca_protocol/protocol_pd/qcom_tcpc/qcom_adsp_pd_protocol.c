@@ -31,6 +31,8 @@ enum adsp_pd_prop {
 	PD_PROP_DATA_ROLE = 0x2100d,
 	PD_PROP_CURRENT_STATE = 0x2100e,
 	PD_PROP_ADAPTER_ID = 0x2100f,
+	PD_PROP_USB_VENDOR_ID = 0x21010,
+	PD_PROP_PRODUCT_VDO = 0x21011,
 	PD_PROP_ADAPTER_SVID = 0x21012,
 	PD_PROP_PD_VERIFIED = 0x21013,
 	PD_PROP_PDOS = 0x21014,
@@ -70,6 +72,7 @@ struct adsp_pd_protocol {
 	struct notifier_block event_nb;
 	struct notifier_block abnormal_nb;
 	int verify_process;
+	bool support_keep_pdo;
 };
 
 static int adsp_pd_protocol_get_pps_max_power(unsigned int *max_power,
@@ -259,6 +262,30 @@ static int adsp_pd_protocol_get_adapter_svid(unsigned int *adapter_svid,
 {
 	return mca_adsp_glink_read_prop(PD_PROP_ADAPTER_SVID, adapter_svid,
 					sizeof(*adapter_svid));
+}
+
+static int adsp_pd_protocol_get_usb_vendor_id(unsigned int *vendor_id,
+					      void *data)
+{
+	return mca_adsp_glink_read_prop(PD_PROP_USB_VENDOR_ID, vendor_id,
+					sizeof(*vendor_id));
+}
+
+static int adsp_pd_protocol_get_product_vdo(unsigned int *product_vdo,
+					    void *data)
+{
+	return mca_adsp_glink_read_prop(PD_PROP_PRODUCT_VDO, product_vdo,
+					sizeof(*product_vdo));
+}
+
+static int adsp_pd_protocol_get_support_keep_pdo(bool *support, void *data)
+{
+	struct adsp_pd_protocol *pd = data;
+
+	if (!pd || !support)
+		return -1;
+	*support = pd->support_keep_pdo;
+	return 0;
 }
 
 static int adsp_pd_protocol_get_has_dp(bool *has_dp, void *data)
@@ -503,6 +530,10 @@ static struct protocol_class_pd_ops g_adsp_pd_ops = {
 		adsp_pd_protocol_get_typec_cc_orientation,
 	.protocol_pd_get_adapter_id = adsp_pd_protocol_get_adapter_id,
 	.protocol_pd_get_adapter_svid = adsp_pd_protocol_get_adapter_svid,
+	.protocol_pd_get_usb_vendor_id = adsp_pd_protocol_get_usb_vendor_id,
+	.protocol_pd_get_product_vdo = adsp_pd_protocol_get_product_vdo,
+	.protocol_pd_get_support_keep_pdo =
+		adsp_pd_protocol_get_support_keep_pdo,
 	.protocol_pd_request_vdm_cmd = adsp_pd_protocol_request_vdm_cmd,
 	.protocol_pd_get_vdm_cmd = adsp_pd_protocol_get_vdm_cmd,
 	.protocol_pd_get_data_role = adsp_pd_protocol_get_data_role,
@@ -562,6 +593,8 @@ static int adsp_pd_protocol_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	pd->dev = &pdev->dev;
+	pd->support_keep_pdo =
+		of_property_read_bool(pdev->dev.of_node, "support_keep_pdo");
 	platform_set_drvdata(pdev, pd);
 
 	rc = protocol_class_pd_register_ops(0, &g_adsp_pd_ops, pd);

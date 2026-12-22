@@ -472,11 +472,17 @@ static void mca_quick_charge_stop_charging(struct mca_quick_charge_info *info)
 	info->check_vbat_ov = false;
 	info->proc_data.stop_charging = false;
 	info->proc_data.dual_cp_count = 0;
+	info->proc_data.is_cuktech = false;
+	info->proc_data.decrease_fcc_sum = 0;
+	info->proc_data.ovp_monitor_stop = true;
 
 	if (info->proc_data.adp_type == XM_CHARGER_TYPE_HVDCP3_B ||
 	    info->proc_data.adp_type == XM_CHARGER_TYPE_HVDCP3P5)
 		info->proc_data.cur_adp_volt =
 			MCA_QUICK_QC_CHG_ADP_DEFAULT_VOLT;
+	else if (info->proc_data.adp_type == XM_CHARGER_TYPE_PD_VERIFY &&
+		 mca_strategy_is_support_pps_100w())
+		info->proc_data.cur_adp_volt = MCA_QUICK_CHG_ADP_DEFAULT_VOLT;
 	else
 		info->proc_data.cur_adp_volt =
 			MCA_QUICK_PD_FIXED_CHG_ADP_DEFAULT_VOLT;
@@ -705,21 +711,17 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 	struct adapter_power_cap *cap_info;
 
 	for (i = 0; i < ADAPTER_CAP_MAX_NR; i++) {
-		int div_cap_max;
-
 		if (info->proc_data.adp_info[i].cap_info.max_voltage == 0)
 			break;
 
 		cap_info = &info->proc_data.adp_info[i].cap_info;
 		adp_mode = info->proc_data.adp_info[i].adp_mode;
-		if (info->cur_support_mode & adp_mode &
-		    MCA_QUICK_CHG_MODE_DIV_4) {
-			div_cap_max = info->proc_data.adp_type ==
-					      XM_CHARGER_TYPE_PPS ?
-					      min(info->div_max_curr[CHG_MODE_DIV4],
-						  info->non_mi_pps_max_curr[CHG_MODE_DIV4]) :
-					      info->div_max_curr[CHG_MODE_DIV4];
-			ibat_tmp = min(div_cap_max, cap_info->max_current * 4);
+		if ((info->proc_data.adp_type == XM_CHARGER_TYPE_PPS ||
+		     mca_strategy_is_support_pps_100w()) &&
+		    (info->cur_support_mode & adp_mode &
+		     MCA_QUICK_CHG_MODE_DIV_4)) {
+			ibat_tmp = min(info->div_max_curr[CHG_MODE_DIV4],
+				       cap_info->max_current * 4);
 			if (ibat_tmp >= ibat_max[CHG_MODE_DIV4] &&
 			    cap_info->max_current >=
 				    adp_max_cur[CHG_MODE_DIV4]) {
@@ -734,12 +736,8 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 
 		if (info->cur_support_mode & adp_mode &
 		    MCA_QUICK_CHG_MODE_DIV_2) {
-			div_cap_max = info->proc_data.adp_type ==
-					      XM_CHARGER_TYPE_PPS ?
-					      min(info->div_max_curr[CHG_MODE_DIV2],
-						  info->non_mi_pps_max_curr[CHG_MODE_DIV2]) :
-					      info->div_max_curr[CHG_MODE_DIV2];
-			ibat_tmp = min(div_cap_max, cap_info->max_current * 2);
+			ibat_tmp = min(info->div_max_curr[CHG_MODE_DIV2],
+				       cap_info->max_current * 2);
 			if (ibat_tmp >= ibat_max[CHG_MODE_DIV2] &&
 			    cap_info->max_current >=
 				    adp_max_cur[CHG_MODE_DIV2]) {
@@ -754,12 +752,8 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 
 		if (info->cur_support_mode & adp_mode &
 		    MCA_QUICK_CHG_MODE_DIV_1) {
-			div_cap_max = info->proc_data.adp_type ==
-					      XM_CHARGER_TYPE_PPS ?
-					      min(info->div_max_curr[CHG_MODE_DIV1],
-						  info->non_mi_pps_max_curr[CHG_MODE_DIV1]) :
-					      info->div_max_curr[CHG_MODE_DIV1];
-			ibat_tmp = min(div_cap_max, cap_info->max_current * 1);
+			ibat_tmp = min(info->div_max_curr[CHG_MODE_DIV1],
+				       cap_info->max_current * 1);
 			if (ibat_tmp >= ibat_max[CHG_MODE_DIV1] &&
 			    cap_info->max_current >=
 				    adp_max_cur[CHG_MODE_DIV1]) {
@@ -1962,6 +1956,50 @@ static void mca_quick_charge_select_stage(struct mca_quick_charge_info *info)
 	}
 }
 
+static int mca_quick_charge_judge_enable_cp(struct mca_quick_charge_info *info)
+{
+	int soc, vfloat, vbat = 0, cycle_count = 0;
+	int volt_para_size, i;
+
+	if (!info->proc_data.cur_volt_para[FG_IC_MASTER])
+		return -1;
+
+	volt_para_size =
+		info->proc_data.cur_volt_para[FG_IC_MASTER]->volt_para_size;
+	if (volt_para_size <= 0)
+		return -1;
+
+	soc = strategy_class_fg_ops_get_soc();
+	vfloat = info->proc_data.cur_volt_para[FG_IC_MASTER]
+			 ->volt_para[volt_para_size - 1]
+			 .voltage;
+
+	if (strategy_class_fg_ops_get_voltage(&vbat) ||
+	    strategy_class_fg_ops_get_cyclecount(&cycle_count)) {
+		mca_log_err("get vbat or cycle count failed\n");
+		return -1;
+	}
+
+	info->cycle_count = cycle_count;
+	if (info->drop_fv_cycle > 0 && cycle_count >= info->drop_fv_cycle)
+		vfloat += info->drop_fv_value;
+
+	mca_log_info("ovp_check: vfloat = %d, vbat = %d, cycle_count = %d\n",
+		     vfloat, vbat, cycle_count);
+
+	for (i = 0; i < info->enable_cp_para_size; i++) {
+		if (cycle_count < info->enable_cp_para[i].cycle_count) {
+			if ((vfloat - vbat) <=
+				    info->enable_cp_para[i].vbat_gap ||
+			    soc >= info->enable_cp_para[i].soc_thr)
+				return -1;
+			break;
+		}
+	}
+
+	return 0;
+}
+
 static void mca_quick_charge_start_charging(struct mca_quick_charge_info *info)
 {
 	int ret;
@@ -1983,6 +2021,12 @@ static void mca_quick_charge_start_charging(struct mca_quick_charge_info *info)
 	ret = mca_quick_charge_judge_temp(info);
 	if (ret) {
 		mca_log_info("temp range invalid\n");
+		return;
+	}
+
+	ret = mca_quick_charge_judge_enable_cp(info);
+	if (ret) {
+		mca_log_info("exist over voltage risk, exit quick charging\n");
 		return;
 	}
 
@@ -2042,7 +2086,9 @@ static void mca_quick_charge_start_charging(struct mca_quick_charge_info *info)
 	if (info->proc_data.ffc_flag)
 		strategy_class_fg_set_fastcharge(true);
 
+	info->proc_data.ovp_monitor_stop = false;
 	schedule_delayed_work(&info->monitor_work, 0);
+	schedule_delayed_work(&info->ovp_monitor_work, 0);
 	if (info->vfc_para.support_cp_vfc)
 		schedule_delayed_work(
 			&info->vfc_work,
@@ -2066,6 +2112,30 @@ static bool mca_quick_charge_check_chg_done(struct mca_quick_charge_info *info)
 
 	return ((info->proc_data.vbat[FG_IC_MASTER] < info->recharge_vbat) &&
 		(info->proc_data.vbat[FG_IC_SLAVE] < info->recharge_vbat));
+}
+
+static void
+mca_quick_charge_check_third_pps_charger(struct mca_quick_charge_info *info)
+{
+	unsigned int port_num;
+	unsigned int vendor_id = 0;
+	unsigned int product_vdo = 0;
+
+	if (info->proc_data.adp_type != XM_CHARGER_TYPE_PD_VERIFY &&
+	    info->proc_data.adp_type != XM_CHARGER_TYPE_PPS)
+		return;
+
+	port_num = protocol_class_pd_get_port_num();
+	protocol_class_pd_get_usb_vendor_id(port_num, &vendor_id);
+	protocol_class_pd_get_product_vdo(port_num, &product_vdo);
+	mca_log_info(
+		"Discover Identity: usb_vendor_id=0x%04X, product_vdo=0x%08X, max_power=%d\n",
+		vendor_id, product_vdo, info->proc_data.max_power);
+
+	if (vendor_id == 0x2b01 && product_vdo == 0xa819) {
+		info->proc_data.is_cuktech = true;
+		mca_log_info("is cuktech adapter chargering\n");
+	}
 }
 
 static void
@@ -2161,6 +2231,7 @@ mca_quick_charge_pre_charge_check(struct mca_quick_charge_info *info)
 				"cannot find matched cap for supported work mode!\n");
 			return;
 		}
+		mca_quick_charge_check_third_pps_charger(info);
 		break;
 	case XM_CHARGER_TYPE_HVDCP3_B:
 	case XM_CHARGER_TYPE_HVDCP3P5:
@@ -2279,6 +2350,10 @@ static int mca_quick_charge_get_vstep(int cur_cap, int vbat_th,
 						     &cycle_count);
 		if (cycle_count >= MCA_QUICK_CHG_VSTEP_CYCLE_THR)
 			return MCA_QUICK_CHG_DEFAULT_VSTEP;
+
+		if (info->drop_fv_cycle > 0 &&
+		    cycle_count >= info->drop_fv_cycle)
+			final_vbat_th += info->drop_fv_value;
 
 		if (vbat >= final_vbat_th - MCA_QUICK_CHG_VSTEP_VBAT_GAP_THR)
 			return MCA_QUICK_CHG_DEFAULT_VSTEP;
@@ -2479,6 +2554,40 @@ static int mca_quick_charge_select_max_ibat(struct mca_quick_charge_info *info)
 	else
 		cur_max = cur_max - delta_cur;
 
+	if (info->drop_fv_cycle > 0 &&
+	    info->cycle_count >= info->drop_fv_cycle) {
+		int final_vbat_th =
+			proc_data->cur_volt_para[FG_IC_MASTER]
+				->volt_para[volt_para_size - 1]
+				.voltage;
+
+		if (proc_data->vbat[FG_IC_MASTER] >= final_vbat_th &&
+		    info->drop_fcc_para_size > 0) {
+			int drop_curr = 0;
+			int i;
+
+			for (i = 0; i < info->drop_fcc_para_size; i++) {
+				if (info->cycle_count <
+				    info->drop_fcc_para[i].cycle_count) {
+					drop_curr =
+						info->drop_fcc_para[i].drop_curr;
+					break;
+				}
+			}
+
+			mca_log_info("cur_cycle: %d, drop_fcc_step: %d\n",
+				     info->cycle_count, drop_curr);
+			if (cur_max - proc_data->decrease_fcc_sum <= cur_min) {
+				cur_max = cur_min + 100;
+			} else {
+				cur_max -= proc_data->decrease_fcc_sum;
+				if (proc_data->ibat_total <= cur_max)
+					proc_data->decrease_fcc_sum +=
+						drop_curr;
+			}
+		}
+	}
+
 	if (proc_data->cur_work_cp != MCA_QUICK_CHG_CP_DUAL) {
 		thermal_cur = proc_data->thermal_cur[MCA_QUICK_CHG_CH_SINGLE];
 		channel_cur = proc_data->single_curr;
@@ -2499,7 +2608,8 @@ static int mca_quick_charge_select_max_ibat(struct mca_quick_charge_info *info)
 	if (proc_data->max_adap_ibat)
 		cur_max = min(cur_max, proc_data->max_adap_ibat);
 	cur_max = min(cur_max, proc_data->max_adp_curr * proc_data->ratio);
-	if (proc_data->adp_type == XM_CHARGER_TYPE_PPS &&
+	if (proc_data->adp_type == XM_CHARGER_TYPE_PD_VERIFY &&
+	    mca_strategy_is_support_pps_100w() &&
 	    proc_data->non_mi_pps_max_curr)
 		cur_max = min(cur_max, proc_data->non_mi_pps_max_curr);
 	if (info->support_base_flip && proc_data->sw_ocp_curr)
@@ -2509,7 +2619,7 @@ static int mca_quick_charge_select_max_ibat(struct mca_quick_charge_info *info)
 		cur_max = max(cur_max, cur_min);
 
 	if (info->proc_data.adp_type == XM_CHARGER_TYPE_PD_VERIFY &&
-	    !info->is_eu_model) {
+	    !info->is_eu_model && !mca_strategy_is_support_pps_100w()) {
 		cur_max -= 200;
 		if (cur_max > MCA_QUICK_CHG_PPS_BOOST_FCC_CURR_TH)
 			cur_max = MCA_QUICK_CHG_PPS_BOOST_FCC_CURR_TH;
@@ -3054,6 +3164,9 @@ static int mca_quick_charge_regulation(struct mca_quick_charge_info *info)
 		last_buck_time_ms = time_now_ms;
 	}
 
+	if (info->proc_data.is_cuktech && final_vstep < -200)
+		final_vstep = -200;
+
 	info->proc_data.cur_adp_volt += final_vstep;
 	info->proc_data.cur_adp_cur = info->proc_data.max_adp_curr;
 	platform_class_cp_get_bus_voltage(MCA_QUICK_CHG_CP_MASTER, &vbus_mv);
@@ -3532,9 +3645,63 @@ static void mca_quick_charge_vfc_work(struct work_struct *work)
 			      msecs_to_jiffies(MCA_QUICK_CHG_VFC_INTERVAL));
 }
 
+static void mca_quick_charge_ovp_monitor_work(struct work_struct *work)
+{
+	struct mca_quick_charge_info *info = container_of(
+		work, struct mca_quick_charge_info, ovp_monitor_work.work);
+	int volt_para_size, vfloat, vbat;
+
+	if (info->proc_data.ovp_monitor_stop ||
+	    !info->proc_data.cur_volt_para[FG_IC_MASTER])
+		return;
+
+	volt_para_size =
+		info->proc_data.cur_volt_para[FG_IC_MASTER]->volt_para_size;
+	if (volt_para_size <= 0)
+		return;
+
+	vfloat = info->proc_data.cur_volt_para[FG_IC_MASTER]
+			 ->volt_para[volt_para_size - 1]
+			 .voltage;
+	(void)strategy_class_fg_ops_get_voltage(
+		&info->proc_data.vbat[FG_IC_MASTER]);
+	(void)strategy_class_fg_ops_get_cyclecount(&info->cycle_count);
+	vbat = info->proc_data.vbat[FG_IC_MASTER];
+
+	if (!info->drop_fv_cycle || info->cycle_count < info->drop_fv_cycle)
+		return;
+
+	vfloat += info->drop_fv_value;
+	mca_log_info("ovp_check: vfloat = %d, vbat = %d, cyclecount = %d\n",
+		     vfloat, vbat, info->cycle_count);
+
+	if (info->cycle_count >= MCA_QUICK_CHG_OVP_HIGH_CYCLE_THR &&
+	    vbat > vfloat) {
+		info->taper_done_no_retry = true;
+		cancel_delayed_work_sync(&info->monitor_work);
+		info->proc_data.ovp_monitor_stop = true;
+		mca_quick_charge_stop_charging(info);
+		return;
+	} else if (info->cycle_count >= MCA_QUICK_CHG_OVP_LOW_CYCLE_THR &&
+		   info->cycle_count < MCA_QUICK_CHG_OVP_HIGH_CYCLE_THR &&
+		   vbat > vfloat) {
+		info->ovp_count++;
+		cancel_delayed_work_sync(&info->monitor_work);
+		info->proc_data.ovp_monitor_stop = true;
+		mca_quick_charge_stop_charging(info);
+		return;
+	}
+
+	schedule_delayed_work(
+		&info->ovp_monitor_work,
+		msecs_to_jiffies(MCA_QUICK_CHG_OVP_MONITOR_INTERVAL));
+}
+
 static void
 mca_quick_charge_force_stop_charging(struct mca_quick_charge_info *info)
 {
+	info->proc_data.ovp_monitor_stop = true;
+	cancel_delayed_work_sync(&info->ovp_monitor_work);
 	cancel_delayed_work_sync(&info->monitor_work);
 	mca_quick_charge_stop_charging(info);
 }
@@ -3543,8 +3710,61 @@ static void mca_quick_charge_exit_charging(struct mca_quick_charge_info *info)
 {
 	mca_eu_pps_anti_disconnection_strategy(info);
 	mca_log_err("exit quick charge\n");
+	info->proc_data.ovp_monitor_stop = true;
+	cancel_delayed_work_sync(&info->ovp_monitor_work);
 	mca_quick_charge_force_stop_charging(info);
 	memset(&info->proc_data, 0, sizeof(info->proc_data));
+}
+
+static bool
+mca_quick_charge_try_keep_charging(struct mca_quick_charge_info *info)
+{
+	bool support_keep_pdo = false;
+	struct adapter_power_cap_info new_cap = { 0 };
+	int ret, i;
+
+	protocol_class_pd_get_support_keep_pdo(protocol_class_pd_get_port_num(),
+					       &support_keep_pdo);
+	mca_log_info("charge_flag: %d, max_power: %d, support_keep_pdo: %d\n",
+		     info->proc_data.charge_flag, info->proc_data.max_power,
+		     support_keep_pdo);
+
+	if (info->proc_data.charge_flag != MCA_QUICK_CHG_STS_CHARGING ||
+	    info->proc_data.adp_type != XM_CHARGER_TYPE_PPS ||
+	    !support_keep_pdo)
+		return false;
+
+	ret = protocol_class_get_adapter_power_cap(info->proc_data.cur_protocol,
+						   &new_cap);
+	if (ret) {
+		mca_log_err("get adapter power cap failed\n");
+		return false;
+	}
+
+	for (i = 0; i < ADAPTER_CAP_MAX_NR; i++) {
+		struct adapter_power_cap *old =
+			&info->proc_data.adp_info[i].cap_info;
+		struct adapter_power_cap *cur = &new_cap.cap[i];
+
+		mca_log_info(
+			"cap[%d] min_voltage: %d->%d, max_voltage: %d->%d, max_current: %d->%d\n",
+			i, old->min_voltage, cur->min_voltage, old->max_voltage,
+			cur->max_voltage, old->max_current, cur->max_current);
+		if (cur->min_voltage != old->min_voltage ||
+		    cur->max_voltage != old->max_voltage ||
+		    cur->max_current > old->max_current)
+			return false;
+	}
+
+	for (i = 0; i < ADAPTER_CAP_MAX_NR; i++)
+		info->proc_data.adp_info[i].cap_info.max_current =
+			new_cap.cap[i].max_current;
+	if ((unsigned int)info->proc_data.cur_adp_index < ADAPTER_CAP_MAX_NR)
+		info->proc_data.max_adp_curr =
+			info->proc_data.adp_info[info->proc_data.cur_adp_index]
+				.cap_info.max_current;
+
+	return true;
 }
 
 static int mca_quick_charge_process_event(int event, int value, void *data)
@@ -3625,6 +3845,8 @@ static int mca_quick_charge_process_event(int event, int value, void *data)
 					MCA_QUICK_CHG_PPS_PTF_INTERVAL));
 		break;
 	case MCA_EVENT_CHARGE_CAP_CHANGE:
+		if (mca_quick_charge_try_keep_charging(info))
+			break;
 		info->proc_data.type_chg = 1;
 		mutex_lock(&info->data_lock);
 		mca_log_info("Acquire mutex_lock\n");
@@ -4710,6 +4932,52 @@ static int mca_quick_charge_parse_dt(struct mca_quick_charge_info *info)
 	mca_quick_charge_parse_chg_mode_info(node, info);
 	/* charge para */
 	mca_quick_charge_parse_vstep_para(info);
+	(void)mca_parse_dts_u32(node, "drop_fv_cycle", &info->drop_fv_cycle, 0);
+	(void)mca_parse_dts_u32(node, "drop_fv_value", &info->drop_fv_value,
+				MCA_QUICK_CHG_DROP_FV_VALUE_DEFAULT);
+	{
+		int data[DROP_FCC_PARA_MAX_GROUP * MCA_QUICK_CHG_DROP_FCC_MAX] = { 0 };
+		int len, row;
+
+		len = mca_parse_dts_string_array(node, "drop_fcc_para", data,
+						 DROP_FCC_PARA_MAX_GROUP,
+						 MCA_QUICK_CHG_DROP_FCC_MAX);
+		if (len >= MCA_QUICK_CHG_DROP_FCC_MAX) {
+			info->drop_fcc_para_size =
+				len / MCA_QUICK_CHG_DROP_FCC_MAX;
+			for (row = 0; row < info->drop_fcc_para_size; row++) {
+				int col = row * MCA_QUICK_CHG_DROP_FCC_MAX;
+
+				info->drop_fcc_para[row].cycle_count =
+					data[col + MCA_QUICK_CHG_DROP_FCC_CYCLE];
+				info->drop_fcc_para[row].drop_curr =
+					data[col + MCA_QUICK_CHG_DROP_FCC_STEP];
+			}
+		}
+	}
+	{
+		int data[ENABLE_CP_PARA_MAX_GROUP *
+			 MCA_QUICK_CHG_ENABLE_CP_MAX] = { 0 };
+		int len, row;
+
+		len = mca_parse_dts_string_array(node, "enable_cp_para", data,
+						 ENABLE_CP_PARA_MAX_GROUP,
+						 MCA_QUICK_CHG_ENABLE_CP_MAX);
+		if (len >= MCA_QUICK_CHG_ENABLE_CP_MAX) {
+			info->enable_cp_para_size =
+				len / MCA_QUICK_CHG_ENABLE_CP_MAX;
+			for (row = 0; row < info->enable_cp_para_size; row++) {
+				int col = row * MCA_QUICK_CHG_ENABLE_CP_MAX;
+
+				info->enable_cp_para[row].cycle_count =
+					data[col + MCA_QUICK_CHG_ENABLE_CP_CYCLE];
+				info->enable_cp_para[row].vbat_gap =
+					data[col + MCA_QUICK_CHG_ENABLE_CP_VBAT_GAP];
+				info->enable_cp_para[row].soc_thr =
+					data[col + MCA_QUICK_CHG_ENABLE_CP_SOC_THR];
+			}
+		}
+	}
 	ret = mca_quick_charge_parse_batt_info(info, 0);
 	if (info->support_base_flip) {
 		mca_log_err("parse mode for paraller batt\n");
@@ -5784,6 +6052,8 @@ static int mca_quick_charge_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&info->monitor_work, mca_quick_charge_monitor_work);
 	INIT_DELAYED_WORK(&info->pps_ptf_work, mca_quick_charge_pps_ptf_work);
 	INIT_DELAYED_WORK(&info->vfc_work, mca_quick_charge_vfc_work);
+	INIT_DELAYED_WORK(&info->ovp_monitor_work,
+			  mca_quick_charge_ovp_monitor_work);
 
 	(void)mca_strategy_ops_register(STRATEGY_FUNC_TYPE_QUICK_CHARGE,
 					mca_quick_charge_process_event,
