@@ -36,6 +36,7 @@ struct platform_class_buckchg_ops {
 	int (*set_hiz)(void *data, bool);
 	int (*set_wls_hiz)(void *data, bool);
 	int (*set_input_curr_lmt)(void *data, int);
+	int (*get_wls_input_curr_lmt)(void *data, int *);
 	int (*set_wls_input_curr_lmt)(void *data, int);
 	int (*set_input_volt_lmt)(void *data, int);
 	int (*set_ichg)(void *data, int);
@@ -137,6 +138,8 @@ int platform_class_buckchg_ops_get_wls_curr(unsigned int role, int *wls_curr);
 int platform_class_buckchg_ops_set_hiz(unsigned int role, bool en);
 int platform_class_buckchg_ops_set_wls_hiz(unsigned int role, bool en);
 int platform_class_buckchg_ops_set_input_curr_lmt(unsigned int role, int ma);
+int platform_class_buckchg_ops_get_wls_input_curr_lmt(unsigned int role,
+						      int *mA);
 int platform_class_buckchg_ops_set_wls_input_curr_lmt(unsigned int role,
 						      int ma);
 int platform_class_buckchg_ops_set_input_volt_lmt(unsigned int role, int mv);

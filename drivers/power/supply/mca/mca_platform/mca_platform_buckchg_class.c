@@ -368,6 +368,20 @@ int platform_class_buckchg_ops_set_input_curr_lmt(unsigned int role, int ma)
 }
 EXPORT_SYMBOL(platform_class_buckchg_ops_set_input_curr_lmt);
 
+int platform_class_buckchg_ops_get_wls_input_curr_lmt(unsigned int role,
+						      int *mA)
+{
+	struct platform_class_buckchg_data *temp_data =
+		platform_class_buckchg_get_ops_data(role);
+
+	if (platform_class_buckchg_invalid_ops(temp_data,
+					       get_wls_input_curr_lmt))
+		return -1;
+
+	return temp_data->ops->get_wls_input_curr_lmt(temp_data->data, mA);
+}
+EXPORT_SYMBOL(platform_class_buckchg_ops_get_wls_input_curr_lmt);
+
 int platform_class_buckchg_ops_set_wls_input_curr_lmt(unsigned int role, int ma)
 {
 	struct platform_class_buckchg_data *temp_data =

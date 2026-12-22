@@ -757,6 +757,12 @@ static int mca_wireless_rev_charge_config(int enable)
 
 	switch (info->rev_boost_src) {
 	case PMIC_REV_BOOST:
+		if (enable && info->otg_wls_mutex &&
+		    info->proc_data.otg_wls_mutex_active) {
+			mca_log_err("otg active, skip rev boost config\n");
+			return 0;
+		}
+		fallthrough;
 	case PMIC_HBOOST:
 		mca_log_err("start boost config!!!");
 		ret = mca_wireless_rev_charger_boost_config(enable);
@@ -911,6 +917,19 @@ int mca_wireless_rev_enable_reverse_charge(bool enable)
 		}
 
 		mca_log_info("fw updating, don't enable reverse charge\n");
+		return -1;
+	}
+
+	if (info->otg_wls_mutex && info->proc_data.otg_wls_mutex_active &&
+	    enable) {
+		info->proc_data.reverse_chg_sts = REVERSE_STATE_ENDTRANS;
+		len = snprintf(event, MCA_EVENT_NOTIFY_SIZE,
+			       "POWER_SUPPLY_REVERSE_CHG_STATE=%d",
+			       REVERSE_STATE_ENDTRANS);
+		event_data.event = event;
+		event_data.event_len = len;
+		mca_event_report_uevent(&event_data);
+		mca_log_info("otg active, don't enable reverse charge\n");
 		return -1;
 	}
 
@@ -1468,9 +1487,26 @@ static void mca_wireless_rev_monitor_work(struct work_struct *work)
 				      msecs_to_jiffies(1000));
 }
 
+static void mca_wireless_rev_otg_mutex_work(struct work_struct *work)
+{
+	struct mca_wireless_revchg *info = container_of(
+		to_delayed_work(work), struct mca_wireless_revchg,
+		otg_mutex_work);
+
+	mca_wireless_rev_set_reverse_src(info->rev_boost_default);
+	if (info->proc_data.otg_wls_mutex_active)
+		mca_wireless_rev_enable_reverse_charge(false);
+	else
+		info->proc_data.reverse_chg_sts = REVERSE_STATE_OPEN;
+	mca_log_info("otg_mutex_work active=%d\n",
+		     info->proc_data.otg_wls_mutex_active);
+}
+
 static void mca_wireless_rev_init_work(struct mca_wireless_revchg *info)
 {
 	INIT_DELAYED_WORK(&info->monitor_work, mca_wireless_rev_monitor_work);
+	INIT_DELAYED_WORK(&info->otg_mutex_work,
+			  mca_wireless_rev_otg_mutex_work);
 	INIT_DELAYED_WORK(&info->reverse_charge_config_work,
 			  mca_wireless_rev_charge_config_work);
 	INIT_DELAYED_WORK(&info->tx_ping_timeout_work,
@@ -2071,6 +2107,12 @@ static int mca_wireless_rev_process_event(int event, int value, void *data)
 	case MCA_EVENT_PEN_PPE_HALL_CHANGE:
 		mca_wireless_rev_process_ppe_hall_change(value, info);
 		break;
+	case MCA_EVENT_OTG_WLS_MUTEX:
+		if (info->otg_wls_mutex) {
+			info->proc_data.otg_wls_mutex_active = (value != 0);
+			schedule_delayed_work(&info->otg_mutex_work, 0);
+		}
+		break;
 	default:
 		break;
 	}
@@ -2341,6 +2383,7 @@ static int mca_wireless_rev_parse_dt(struct mca_wireless_revchg *info)
 				MCA_WLS_REV_CHG_VOLTAGE_DEFAULT);
 	(void)mca_parse_dts_u32(node, "support-tx-only", &info->support_tx_only,
 				0);
+	info->otg_wls_mutex = of_property_read_bool(node, "otg-wls-mutex");
 
 	return ret;
 }

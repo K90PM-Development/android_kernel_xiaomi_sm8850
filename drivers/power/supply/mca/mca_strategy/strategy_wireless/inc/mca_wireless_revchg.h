@@ -124,6 +124,7 @@ struct mca_wireless_rev_proc_data {
 	bool power_on_update;
 	bool wls_sleep_fw_update;
 	bool wls_sleep_usb_insert;
+	bool otg_wls_mutex_active;
 	int firmware_update_state;
 };
 
@@ -150,6 +151,7 @@ struct mca_wireless_revchg {
 	struct delayed_work pen_data_handle_work;
 	struct delayed_work user_enable_revchg_work;
 	struct delayed_work user_disable_revchg_work;
+	struct delayed_work otg_mutex_work;
 
 	//dt config
 	int rev_boost_src;
@@ -157,6 +159,7 @@ struct mca_wireless_revchg {
 	int rev_boost_default;
 	int rev_boost_voltage;
 	int support_tx_only;
+	bool otg_wls_mutex;
 
 	struct mca_wireless_rev_proc_data proc_data;
 

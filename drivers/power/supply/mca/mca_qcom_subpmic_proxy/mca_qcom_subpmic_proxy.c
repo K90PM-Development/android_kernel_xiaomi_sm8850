@@ -20,6 +20,7 @@
 #include <mca/platform/platform_bc12_class.h>
 #include <mca/platform/platform_buckchg_class.h>
 #include <mca/platform/platform_cp_class.h>
+#include <mca/platform/platform_wireless_class.h>
 #include <mca/protocol/protocol_class.h>
 #include <mca/protocol/protocol_qc_class.h>
 #include <mca/protocol/protocol_pd_class.h>
@@ -33,6 +34,7 @@ enum mca_subpmic_prop {
 	SUBPMIC_PROP_SHIP_MODE = 5,
 	SUBPMIC_PROP_SHUTDOWN = 6,
 	SUBPMIC_PROP_TOO_HOT_LIMIT = 7,
+	SUBPMIC_PROP_OVP_VTH = 8,
 	SUBPMIC_PROP_WLS_INPUT_CURR_LIMIT = 0x1003,
 	SUBPMIC_PROP_WLS_INPUT_SUSPEND = 0x1004,
 	SUBPMIC_PROP_WLS_CURR = 0x1007,
@@ -79,6 +81,9 @@ enum mca_subpmic_prop {
 	SUBPMIC_PROP_EU_MODEL = 0x2028,
 	SUBPMIC_PROP_AICL_STATUS = 0x2029,
 	SUBPMIC_PROP_PACK_TBAT = 0x202a,
+	SUBPMIC_PROP_SCREEN_STATUS = 0x202c,
+	SUBPMIC_PROP_USB_INPUT_SWAP = 0x10005,
+	SUBPMIC_PROP_WLS_INPUT_SWAP = 0x10006,
 	SUBPMIC_PROP_USB_ONLINE = 0x20001,
 	SUBPMIC_PROP_BUS_VOLT = 0x20002,
 	SUBPMIC_PROP_USB_SNS_VOLT = 0x20003,
@@ -86,7 +91,9 @@ enum mca_subpmic_prop {
 	SUBPMIC_PROP_LPD_ENABLE = 0x20009,
 	SUBPMIC_PROP_LPD_STATUS = 0x2000a,
 	SUBPMIC_PROP_USB_REAL_TYPE = 0x2000c,
+	SUBPMIC_PROP_USBIN_COLLAPSE_RT_STS = 0x2000e,
 	SUBPMIC_PROP_CHARGE_TYPE_ACK = 0x21014,
+	SUBPMIC_PROP_AUDIO_STATUS = 0x2102c,
 };
 
 enum mca_subpmic_notify {
@@ -116,6 +123,7 @@ struct qcom_subpmic {
 
 	struct delayed_work update_usb_type_work;
 	struct work_struct notify_change_work;
+	struct work_struct otg_cp_config_work;
 	struct delayed_work sync_cfg_work;
 	struct delayed_work boot_resync_work;
 	int boot_resync_left;
@@ -145,7 +153,21 @@ struct qcom_subpmic {
 	u8 sink_pwr_suspend;
 	int cp_vbus_revert;
 	int sbu_lpd;
+	int otg_cp_en;
+	int otg_wls_mutex_state;
 };
+
+static struct qcom_subpmic *g_subpmic_proxy;
+
+int mca_subpmic_proxy_get_otg_wls_mutex(bool *val)
+{
+	if (!val || !g_subpmic_proxy)
+		return -EINVAL;
+
+	*val = g_subpmic_proxy->otg_wls_mutex;
+	return 0;
+}
+EXPORT_SYMBOL(mca_subpmic_proxy_get_otg_wls_mutex);
 
 struct qcom_subpmic_notify_entry {
 	struct list_head node;
@@ -309,6 +331,83 @@ static int qcom_subpmic_get_input_current_limit(void *data, int *val)
 {
 	return mca_adsp_glink_read_prop(SUBPMIC_PROP_INPUT_CURR_LIMIT, val,
 					sizeof(*val));
+}
+
+static int qcom_subpmic_get_wls_input_current_limit(void *data, int *val)
+{
+	return mca_adsp_glink_read_prop(SUBPMIC_PROP_WLS_INPUT_CURR_LIMIT, val,
+					sizeof(*val));
+}
+
+static int qcom_subpmic_get_ovp_vth(void *data, int *val)
+{
+	return mca_adsp_glink_read_prop(SUBPMIC_PROP_OVP_VTH, val,
+					sizeof(*val));
+}
+
+static int qcom_subpmic_set_ovp_vth(void *data, int val)
+{
+	int v = val;
+
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_OVP_VTH, &v, sizeof(v));
+}
+
+static int qcom_subpmic_get_usb_input_swap(void *data, int *val)
+{
+	u8 tmp = 0;
+	int rc;
+
+	rc = mca_adsp_glink_read_prop(SUBPMIC_PROP_USB_INPUT_SWAP, &tmp,
+				      sizeof(tmp));
+	if (!rc)
+		*val = tmp;
+
+	return rc;
+}
+
+static int qcom_subpmic_get_wls_input_swap(void *data, int *val)
+{
+	u8 tmp = 0;
+	int rc;
+
+	rc = mca_adsp_glink_read_prop(SUBPMIC_PROP_WLS_INPUT_SWAP, &tmp,
+				      sizeof(tmp));
+	if (!rc)
+		*val = tmp;
+
+	return rc;
+}
+
+static int qcom_subpmic_get_usbin_collapse_rt_sts(void *data, int *val)
+{
+	u32 raw = 0;
+	int rc;
+
+	*val = 0;
+	rc = mca_adsp_glink_read_prop(SUBPMIC_PROP_USBIN_COLLAPSE_RT_STS, &raw,
+				      sizeof(raw));
+	if (!rc)
+		*val = (raw >> 1) & 1;
+
+	return rc;
+}
+
+static int qcom_subpmic_set_audio_status(void *data, int status)
+{
+	int v = status;
+
+	mca_log_info("set audio status: %d\n", status);
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_AUDIO_STATUS, &v,
+					 sizeof(v));
+}
+
+static int qcom_subpmic_set_screen_status(void *data, bool status)
+{
+	u8 v = status ? 1 : 0;
+
+	mca_log_info("set screen status: %d\n", v);
+	return mca_adsp_glink_write_prop(SUBPMIC_PROP_SCREEN_STATUS, &v,
+					 sizeof(v));
 }
 
 static int qcom_subpmic_get_usb_aicl_cont_thd(void *data, int *val)
@@ -755,6 +854,7 @@ static struct platform_class_buckchg_ops g_qcom_buckchg_ops = {
 	.set_hiz = qcom_subpmic_set_input_suspend,
 	.set_wls_hiz = qcom_subpmic_set_wireless_input_suspend,
 	.set_input_curr_lmt = qcom_subpmic_set_input_current_limit,
+	.get_wls_input_curr_lmt = qcom_subpmic_get_wls_input_current_limit,
 	.set_wls_input_curr_lmt = qcom_subpmic_set_wls_input_current_limit,
 	.set_input_volt_lmt = qcom_subpmic_set_input_volt_limit,
 	.set_ichg = qcom_subpmic_set_charge_current,
@@ -801,6 +901,13 @@ static struct platform_class_buckchg_ops g_qcom_buckchg_ops = {
 	.get_aicl_status = qcom_subpmic_get_aicl_status,
 	.set_too_hot_limit = qcom_subpmic_set_too_hot_limit,
 	.get_pack_tbat = qcom_subpmic_get_pack_tbat,
+	.get_ovp_vth = qcom_subpmic_get_ovp_vth,
+	.set_ovp_vth = qcom_subpmic_set_ovp_vth,
+	.get_usb_input_swap = qcom_subpmic_get_usb_input_swap,
+	.get_wls_input_swap = qcom_subpmic_get_wls_input_swap,
+	.get_usbin_collapse_rt_sts = qcom_subpmic_get_usbin_collapse_rt_sts,
+	.set_audio_status = qcom_subpmic_set_audio_status,
+	.set_screen_status = qcom_subpmic_set_screen_status,
 };
 
 static void qcom_subpmic_update_usb_type_work(struct work_struct *work)
@@ -1046,6 +1153,43 @@ static void qcom_subpmic_report_uevent(const char *fmt, int val)
 	mca_event_report_uevent(&n_data);
 }
 
+static void qcom_subpmic_otg_cp_config_work(struct work_struct *work)
+{
+	struct qcom_subpmic *sc = container_of(work, struct qcom_subpmic,
+					       otg_cp_config_work);
+	int wls_present = 0, vbus = 0;
+	bool rev_en = false;
+	int otg_cp_en = sc->otg_cp_en;
+	int retry = 30;
+	int rc;
+
+	rc = platform_class_wireless_is_present(WIRELESS_ROLE_MASTER,
+						&wls_present);
+	if (rc < 0) {
+		mca_log_err("get wls present failed rc=%d\n", rc);
+		wls_present = 0;
+	}
+	(void)platform_class_wireless_get_reverse_chg_en(WIRELESS_ROLE_MASTER,
+							 &rev_en);
+	mca_log_info("otg_cp_config: en=%d wls_present=%d rev_en=%d mutex=%d\n",
+		     otg_cp_en, wls_present, rev_en, sc->otg_wls_mutex);
+
+	if (sc->otg_wls_mutex && (wls_present || rev_en)) {
+		platform_class_cp_enable_adc(CP_ROLE_MASTER, true);
+		while (retry-- > 0) {
+			platform_class_cp_get_bus_voltage(CP_ROLE_MASTER, &vbus);
+			mca_log_info("otg_cp_config wait vbus=%d\n", vbus);
+			if (vbus < 5200)
+				break;
+			msleep(50);
+		}
+	}
+
+	platform_class_cp_set_revchg(CP_ROLE_MASTER, otg_cp_en != 0);
+	if (sc->otg_wls_mutex)
+		platform_class_cp_enable_adc(CP_ROLE_MASTER, true);
+}
+
 static void qcom_subpmic_notify_cb(u32 notify_type, void *data, u32 len,
 				   void *priv)
 {
@@ -1111,8 +1255,15 @@ static void qcom_subpmic_notify_cb(u32 notify_type, void *data, u32 len,
 				       &sc->cp_vbus_revert);
 		break;
 	case SUBPMIC_NOTIFY_OTG_CP_CONFIG:
+		if (sc->otg_wls_mutex) {
+			sc->otg_wls_mutex_state = *val;
+			mca_event_block_notify(MCA_EVENT_TYPE_HW_INFO,
+					       MCA_EVENT_OTG_WLS_MUTEX,
+					       &sc->otg_wls_mutex_state);
+		}
 		mca_log_info("recv otg cp config notify: %d\n", *val);
-		platform_class_cp_set_revchg(0, *val != 0);
+		sc->otg_cp_en = *val;
+		queue_work(system_wq, &sc->otg_cp_config_work);
 		break;
 	case SUBPMIC_NOTIFY_SBU_LPD:
 		sc->sbu_lpd = *val;
@@ -1196,6 +1347,7 @@ static int qcom_subpmic_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	sc->dev = &pdev->dev;
+	g_subpmic_proxy = sc;
 
 	qcom_subpmic_parse_dt(sc, pdev->dev.of_node);
 
@@ -1206,6 +1358,7 @@ static int qcom_subpmic_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&sc->sync_cfg_work, qcom_subpmic_sync_cfg_work);
 	INIT_DELAYED_WORK(&sc->boot_resync_work, qcom_subpmic_boot_resync_work);
 	INIT_WORK(&sc->notify_change_work, qcom_subpmic_notify_change_work);
+	INIT_WORK(&sc->otg_cp_config_work, qcom_subpmic_otg_cp_config_work);
 
 	sc->ship_mode_nb.notifier_call = qcom_subpmic_ship_mode;
 	sc->ship_mode_nb.priority = 255;

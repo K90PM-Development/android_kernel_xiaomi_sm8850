@@ -18,6 +18,7 @@ def register_modules(registry):
             "drivers/power/supply/mca/mca_platform/mca_platform_bc12_class",
             "drivers/power/supply/mca/mca_platform/mca_platform_buckchg_class",
             "drivers/power/supply/mca/mca_platform/mca_platform_cp_class",
+            "drivers/power/supply/mca/mca_platform/mca_platform_wireless_class",
             "drivers/power/supply/mca/mca_protocol/mca_protocol_class",
             "drivers/power/supply/mca/mca_protocol/protocol_qc/mca_protocol_qc_class",
             "drivers/power/supply/mca/mca_protocol/protocol_pd/mca_protocol_pd_class",
