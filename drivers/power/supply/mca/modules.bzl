@@ -9,7 +9,6 @@ load(":drivers/power/supply/mca/mca_shared_memory/modules.bzl", register_mca_sha
 load(":drivers/power/supply/mca/mca_hardware_ic/modules.bzl", register_mca_hardware_ic = "register_modules")
 load(":drivers/power/supply/mca/mca_qcom_subpmic_proxy/modules.bzl", register_mca_qcom_subpmic_proxy = "register_modules")
 load(":drivers/power/supply/mca/mca_qcom_sysfs/modules.bzl", register_mca_qcom_sysfs = "register_modules")
-load(":drivers/power/supply/mca/mca_ut_test/modules.bzl", register_mca_ut_test = "register_modules")
 
 def register_modules(registry):
     register_mca_common(registry)
@@ -23,4 +22,3 @@ def register_modules(registry):
     register_mca_hardware_ic(registry)
     register_mca_qcom_subpmic_proxy(registry)
     register_mca_qcom_sysfs(registry)
-    register_mca_ut_test(registry)

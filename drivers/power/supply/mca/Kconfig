@@ -19,20 +19,11 @@ config MCA_EXTERNAL_FG
 config MCA_EXTERNAL_CP
 	tristate "MCA external charge pump IC support"
 
-config MCA_EXTERNAL_CP_SC8541
-	tristate "MCA SC8541 charge pump IC support"
-
-config MCA_EXTERNAL_WIRELESS
-	tristate "MCA external wireless charging IC support"
-
 config MCA_EXTERNAL_WIRELESS_SC96281
 	tristate "MCA SC96281 wireless charging IC support"
 
 config MCA_EXTERNAL_WIRELESS_NU1671
 	tristate "MCA Nuvolta NU1671 wireless charging IC support"
-
-config MCA_EXTERNAL_LOADSWITCH
-	tristate "MCA external load switch IC support"
 
 config MCA_EXTERNAL_BOOST
 	tristate "MCA external boost IC support"
@@ -62,9 +53,5 @@ config CHARGER_PARTITION
 	  the kernel and the charging HAL. Core MCA component referenced
 	  unconditionally by the business/strategy layers; keep enabled with
 	  the framework.
-
-# Test
-config MCA_UT_TEST
-	tristate "MCA unit test module"
 
 endif # XM_POWER_SUPPLY

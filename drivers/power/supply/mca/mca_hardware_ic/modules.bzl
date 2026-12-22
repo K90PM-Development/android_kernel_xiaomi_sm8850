@@ -19,31 +19,6 @@ def register_modules(registry):
     )
 
     registry.register(
-        name = "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1652/nuvolta_1652",
-        out = "nuvolta_1652.ko",
-        config = "CONFIG_MCA_EXTERNAL_WIRELESS",
-        srcs = [
-            # do not sort
-            "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1652/inc/fw_update_nu1652.h",
-            "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1652/inc/fw_update_nu1661.h",
-            "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1652/inc/fw_update_nu1665.h",
-            "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1652/inc/nuvolta_1652.h",
-            "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1652/nuvolta_1652.c",
-        ],
-        includes = ["drivers/power/supply/mca/include"],
-        deps = [
-            # do not sort
-            "drivers/power/supply/mca/mca_common/mca_sysfs",
-            "drivers/power/supply/mca/mca_common/mca_event",
-            "drivers/power/supply/mca/mca_common/mca_log",
-            "drivers/power/supply/mca/mca_platform/mca_platform_wireless_class",
-            "drivers/power/supply/mca/mca_common/mca_adsp_glink",
-            "drivers/power/supply/mca/mca_common/mca_parse_dts",
-            "drivers/power/supply/mca/mca_strategy/mca_strategy_class",
-        ],
-    )
-
-    registry.register(
         name = "drivers/power/supply/mca/mca_hardware_ic/wireless_ic/nuvolta_1671/nuvolta_1671",
         out = "nuvolta_1671.ko",
         config = "CONFIG_MCA_EXTERNAL_WIRELESS_NU1671",
@@ -88,28 +63,6 @@ def register_modules(registry):
             "drivers/power/supply/mca/mca_common/mca_adsp_glink",
             "drivers/power/supply/mca/mca_common/mca_parse_dts",
             "drivers/power/supply/mca/mca_strategy/mca_strategy_class",
-        ],
-    )
-
-    registry.register(
-        name = "drivers/power/supply/mca/mca_hardware_ic/charge_pump_ic/sc8541/sc8541",
-        out = "sc8541.ko",
-        config = "CONFIG_MCA_EXTERNAL_CP_SC8541",
-        srcs = [
-            # do not sort
-            "drivers/power/supply/mca/mca_hardware_ic/charge_pump_ic/sc8541/inc/sc8541_reg.h",
-            "drivers/power/supply/mca/mca_hardware_ic/charge_pump_ic/sc8541/sc8541.c",
-        ],
-        includes = ["drivers/power/supply/mca/include"],
-        deps = [
-            # do not sort
-            "drivers/power/supply/mca/mca_common/mca_log",
-            "drivers/power/supply/mca/mca_platform/mca_platform_cp_class",
-            "drivers/power/supply/mca/mca_common/mca_charge_mievent",
-            "drivers/power/supply/mca/mca_common/mca_event",
-            "drivers/power/supply/mca/mca_common/mca_parse_dts",
-            "drivers/power/supply/mca/mca_common/mca_sysfs",
-            "drivers/power/supply/mca/mca_platform/mca_platform_wireless_class",
         ],
     )
 
@@ -163,24 +116,5 @@ def register_modules(registry):
             "drivers/misc/hwid",
             "drivers/power/supply/mca/mca_common/mca_parse_dts",
             "drivers/power/supply/mca/mca_strategy/mca_strategy_class",
-        ],
-    )
-
-    registry.register(
-        name = "drivers/power/supply/mca/mca_hardware_ic/load_switch_ic/sc7601/sc7601",
-        out = "sc7601.ko",
-        config = "CONFIG_MCA_EXTERNAL_LOADSWITCH",
-        srcs = [
-            # do not sort
-            "drivers/power/supply/mca/mca_hardware_ic/load_switch_ic/sc7601/inc/sc7601_reg.h",
-            "drivers/power/supply/mca/mca_hardware_ic/load_switch_ic/sc7601/sc7601.c",
-        ],
-        includes = ["drivers/power/supply/mca/include"],
-        deps = [
-            # do not sort
-            "drivers/power/supply/mca/mca_common/mca_log",
-            "drivers/power/supply/mca/mca_platform/mca_platform_loadsw_class",
-            "drivers/power/supply/mca/mca_common/mca_parse_dts",
-            "drivers/power/supply/mca/mca_common/mca_sysfs",
         ],
     )

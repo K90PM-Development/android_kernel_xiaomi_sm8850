@@ -36,7 +36,6 @@
 #include <mca/protocol/protocol_class.h>
 #include <mca/strategy/strategy_class.h>
 #include <mca/strategy/strategy_fg_class.h>
-#include <mca/strategy/strategy_soc_limit.h>
 #include <mca/common/mca_event.h>
 #include <mca/common/mca_log.h>
 #include <mca/common/mca_parse_dts.h>

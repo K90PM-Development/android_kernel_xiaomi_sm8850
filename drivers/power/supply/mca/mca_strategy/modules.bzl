@@ -36,28 +36,6 @@ def register_modules(registry):
     )
 
     registry.register(
-        name = "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_soc_limit",
-        out = "mca_soc_limit.ko",
-        config = "CONFIG_XM_POWER_SUPPLY",
-        srcs = [
-            # do not sort
-            "drivers/power/supply/mca/mca_strategy/strategy_fg/inc/mca_soc_limit.h",
-            "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_soc_limit.c",
-        ],
-        hdrs = [
-            "drivers/power/supply/mca/include/mca/strategy/strategy_soc_limit.h",
-            "drivers/power/supply/mca/include/mca/strategy/strategy_soc_limit_stepper.h",
-        ],
-        includes = ["drivers/power/supply/mca/include"],
-        deps = [
-            # do not sort
-            "drivers/power/supply/mca/mca_common/mca_log",
-            "drivers/power/supply/mca/mca_common/mca_event",
-            "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg_class",
-        ],
-    )
-
-    registry.register(
         name = "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg_comp",
         out = "mca_strategy_fg_comp.ko",
         config = "CONFIG_XM_POWER_SUPPLY",
@@ -89,7 +67,6 @@ def register_modules(registry):
             "drivers/power/supply/mca/mca_platform/mca_platform_buckchg_class",
             "drivers/power/supply/mca/mca_strategy/mca_strategy_class",
             "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg_class",
-            "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_soc_limit",
             "drivers/misc/hwid",
             "drivers/power/supply/mca/mca_common/mca_qcom_smem",
             "drivers/power/supply/mca/mca_platform/mca_platform_loadsw_class",
@@ -235,6 +212,7 @@ def register_modules(registry):
             "drivers/misc/hwid",
             "drivers/power/supply/mca/mca_platform/mca_platform_fg_ic_ops",
             "drivers/power/supply/mca/mca_platform/mca_platform_loadsw_class",
+            "drivers/power/supply/mca/mca_protocol/mca_protocol_class",
             "drivers/power/supply/mca/mca_smart_charge/mca_smart_charge",
             "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg_class",
         ],

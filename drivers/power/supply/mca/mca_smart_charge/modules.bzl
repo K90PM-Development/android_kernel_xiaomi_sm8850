@@ -27,7 +27,6 @@ def register_modules(registry):
             "drivers/power/supply/mca/mca_protocol/mca_protocol_class",
             "drivers/power/supply/mca/mca_strategy/mca_strategy_class",
             "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_strategy_fg_class",
-            "drivers/power/supply/mca/mca_strategy/strategy_fg/mca_soc_limit",
             "drivers/power/supply/mca/mca_shared_memory/charger_partition",
             "drivers/misc/hwid",
         ],
