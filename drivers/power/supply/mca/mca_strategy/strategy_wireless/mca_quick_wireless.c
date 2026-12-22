@@ -647,13 +647,37 @@ static int mca_wireless_quick_charge_select_max_ibat(
 	    info->proc_data.debug_qc_ichg <= tx_adapter_max) {
 		cur_max = info->proc_data.debug_qc_ichg;
 		mca_log_err("wls debug fcc = %d\n", cur_max);
-		if (cur_max <= MCA_WLS_QUICK_CHG_EXIT_FCC) {
+		if (cur_max <= info->exit_fcc) {
 			mca_log_err(
-				"fcc less than 2.2A, stop quick charging = %d\n",
-				cur_max);
+				"fcc less than %d, stop quick charging = %d\n",
+				info->exit_fcc, cur_max);
 			mca_wireless_quick_charge_stop_charging(info);
 		}
 		return cur_max;
+	}
+
+	cur_max -= info->proc_data.decrease_sum;
+	if (cur_max < info->exit_fcc)
+		cur_max = info->exit_fcc + 100;
+
+	if (info->proc_data.work_mode == MCA_WLS_QUICK_CHG_MODE_DIV_2) {
+		int rx_die_temp = 0;
+
+		platform_class_wireless_get_temp(WIRELESS_ROLE_MASTER,
+						 &rx_die_temp);
+		if (rx_die_temp >= info->rx_die_temp_thre &&
+		    info->rx_high_die_temp_fcc) {
+			mca_log_err(
+				"die temp too high(%d >= %d), limit to %dmA\n",
+				rx_die_temp, info->rx_die_temp_thre,
+				info->rx_high_die_temp_fcc);
+			info->proc_data.single_curr =
+				min(info->proc_data.single_curr,
+				    info->rx_high_die_temp_fcc);
+			info->proc_data.max_curr =
+				min(info->proc_data.max_curr,
+				    info->rx_high_die_temp_fcc);
+		}
 	}
 
 	if (info->dtpt_status)
@@ -708,6 +732,7 @@ static void mca_wireless_quick_charge_exit_charging(
 	struct mca_wireless_quick_charge_info *info)
 {
 	mca_wireless_quick_charge_force_stop_charging(info);
+	cancel_delayed_work_sync(&info->ovp_monitor_work);
 	memset(&info->proc_data, 0, sizeof(info->proc_data));
 }
 
@@ -845,9 +870,9 @@ static int mca_wireless_quick_charge_pre_regulate_vol(
 
 	//need to optimization
 	cur_max = mca_wireless_quick_charge_select_max_ibat(info);
-	if (cur_max <= MCA_WLS_QUICK_CHG_EXIT_FCC) {
-		mca_log_info("fcc <= 2.2A, stop quick charging, cur_max: %d\n",
-			     cur_max);
+	if (cur_max <= info->exit_fcc) {
+		mca_log_info("fcc <= %dmA, stop quick charging, cur_max: %d\n",
+			     info->exit_fcc, cur_max);
 		return 1;
 	}
 
@@ -1438,8 +1463,14 @@ static int mca_wireless_quick_charge_can_tbat_do_charge(
 		return -1;
 	}
 
-	mca_log_info("temp_para_index=%d, max_cur=%d, max_fv = %d\n", i,
-		     temp_para->max_current, info->proc_data.temp_max_fv[role]);
+	(void)mca_strategy_func_get_status(
+		STRATEGY_FUNC_TYPE_JEITA,
+		STRATEGY_STATUS_TYPE_JEITA_NORMAL_VTERM,
+		&info->proc_data.normal_vterm);
+	mca_log_info(
+		"temp_para_index=%d, max_cur=%d, max_fv = %d, normal_vterm=%d\n",
+		i, temp_para->max_current, info->proc_data.temp_max_fv[role],
+		info->proc_data.normal_vterm);
 
 	return 0;
 }
@@ -1495,6 +1526,50 @@ static int mca_wireless_quick_charge_check_condition(
 	return 0;
 }
 
+static int mca_wireless_quick_charge_judge_overvoltage(
+	struct mca_wireless_quick_charge_info *info)
+{
+	int ret, i;
+	int vbat = 0, cycle_count = 0;
+	int soc;
+	struct mca_wireless_quick_charge_cp_ovp_spec *spec = NULL;
+
+	if (info->cp_ovp_spec_size <= 0)
+		return 0;
+
+	soc = strategy_class_fg_ops_get_soc();
+	ret = strategy_class_fg_ops_get_voltage(&vbat);
+	ret |= strategy_class_fg_ops_get_cyclecount(&cycle_count);
+	if (ret) {
+		mca_log_err("get vbat or cycle count failed\n");
+		return -1;
+	}
+
+	mca_log_info(
+		"ovp_check: normal_vterm = %d, vbat = %d, cycle_count = %d\n",
+		info->proc_data.normal_vterm, vbat, cycle_count);
+
+	for (i = 0; i < info->cp_ovp_spec_size; i++) {
+		if (cycle_count >= info->cp_ovp_spec[i].min_cc &&
+		    cycle_count <= info->cp_ovp_spec[i].max_cc) {
+			spec = &info->cp_ovp_spec[i];
+			break;
+		}
+	}
+
+	if (!spec) {
+		mca_log_err("cp ovp spec not found\n");
+		return -1;
+	}
+
+	if (soc >= spec->max_soc ||
+	    (info->proc_data.normal_vterm > 0 &&
+	     vbat >= info->proc_data.normal_vterm - spec->max_vterm_diff))
+		return -1;
+
+	return 0;
+}
+
 static void mca_wireless_quick_charge_start_charging(
 	struct mca_wireless_quick_charge_info *info)
 {
@@ -1508,6 +1583,12 @@ static void mca_wireless_quick_charge_start_charging(
 	if (ret)
 		goto out;
 
+	ret = mca_wireless_quick_charge_judge_overvoltage(info);
+	if (ret) {
+		mca_log_info("exist over voltage risk, exit wls quickchg\n");
+		goto out;
+	}
+
 	ret = mca_wireless_quick_charge_select_cp(info);
 	if (ret) {
 		mca_log_err("select cp mode fail\n");
@@ -1517,9 +1598,9 @@ static void mca_wireless_quick_charge_start_charging(
 	mca_wireless_quick_charge_select_stage(info);
 
 	cur_max = mca_wireless_quick_charge_select_max_ibat(info);
-	if (cur_max <= MCA_WLS_QUICK_CHG_EXIT_FCC) {
-		mca_log_info("fcc <= 2.2A, stop quick charging, cur_max: %d\n",
-			     cur_max);
+	if (cur_max <= info->exit_fcc) {
+		mca_log_info("fcc <= %dmA, stop quick charging, cur_max: %d\n",
+			     info->exit_fcc, cur_max);
 		goto out;
 	}
 
@@ -1543,6 +1624,9 @@ static void mca_wireless_quick_charge_start_charging(
 	schedule_delayed_work(
 		&info->monitor_work,
 		msecs_to_jiffies(info->proc_data.tune_polling_interval));
+	mod_delayed_work(
+		system_wq, &info->ovp_monitor_work,
+		msecs_to_jiffies(MCA_WLS_QUICK_CHG_OVP_MONITOR_INTERVAL_MS));
 	return;
 
 out:
@@ -1688,6 +1772,14 @@ mca_wireless_quick_charge_startup(struct mca_wireless_quick_charge_info *info)
 		return;
 	}
 
+	if (info->proc_data.sw_thermal_ichg &&
+	    info->proc_data.sw_thermal_ichg <= info->exit_fcc) {
+		mca_log_info("sw_thermal_ichg = %d(<=%d), stop quick charge\n",
+			     info->proc_data.sw_thermal_ichg, info->exit_fcc);
+		mca_wireless_quick_change_bridge(info, 0);
+		return;
+	}
+
 	ret = mca_wireless_quick_charge_check_condition(info);
 	if (ret)
 		return;
@@ -1805,6 +1897,34 @@ static int mca_wireless_quick_charge_select_min_vbatt_th(
 	return vbat_th;
 }
 
+static void mca_wireless_quick_charge_update_decrease_current(
+	struct mca_wireless_quick_charge_info *info)
+{
+	int vbat = 0, cycle_count = 0;
+	int ret, current_step = 0;
+
+	ret = strategy_class_fg_ops_get_voltage(&vbat);
+	ret |= strategy_class_fg_ops_get_cyclecount(&cycle_count);
+	if (ret) {
+		mca_log_info("get vbat and cyclecount failed\n");
+		return;
+	}
+
+	if (info->proc_data.normal_vterm > 0 &&
+	    vbat > info->proc_data.normal_vterm - 20) {
+		if (cycle_count >= 800)
+			current_step = 1000;
+		else if (cycle_count >= 300)
+			current_step = 500;
+
+		info->proc_data.decrease_sum += current_step;
+		mca_log_info(
+			"ovp_check:vbat = %d, cycle_count= %d, voltage_diff = %d, decrease_sum = %d, current_step = %d\n",
+			vbat, cycle_count, info->proc_data.normal_vterm - vbat,
+			info->proc_data.decrease_sum, current_step);
+	}
+}
+
 static int mca_wireless_quick_charge_regulation(
 	struct mca_wireless_quick_charge_info *info)
 {
@@ -1825,11 +1945,12 @@ static int mca_wireless_quick_charge_regulation(
 	}
 	ibus = info->proc_data.ibus;
 
+	mca_wireless_quick_charge_update_decrease_current(info);
 	//need to optimization
 	cur_max = mca_wireless_quick_charge_select_max_ibat(info);
-	if (cur_max <= MCA_WLS_QUICK_CHG_EXIT_FCC) {
-		mca_log_info("fcc <= 2.2A, stop quick charging, cur_max: %d\n",
-			     cur_max);
+	if (cur_max <= info->exit_fcc) {
+		mca_log_info("fcc <= %dmA, stop quick charging, cur_max: %d\n",
+			     info->exit_fcc, cur_max);
 		return 1;
 	}
 
@@ -1956,9 +2077,9 @@ static int mca_wireless_quick_charge_check_charge_done(
 	int cur_max = mca_wireless_quick_charge_select_max_ibat(info);
 	int ret = 0;
 
-	if (cur_max <= MCA_WLS_QUICK_CHG_EXIT_FCC) {
-		mca_log_info("fcc <= 2.2A, stop quick charging, cur_max: %d\n",
-			     cur_max);
+	if (cur_max <= info->exit_fcc) {
+		mca_log_info("fcc <= %dmA, stop quick charging, cur_max: %d\n",
+			     info->exit_fcc, cur_max);
 		return 1;
 	}
 
@@ -2235,6 +2356,48 @@ static void mca_wireless_quick_charge_monitor_work(struct work_struct *work)
 	return;
 out:
 	mca_wireless_quick_charge_stop_charging(info);
+}
+
+static void
+mca_wireless_quick_charge_ovp_monitor_work(struct work_struct *work)
+{
+	struct mca_wireless_quick_charge_info *info = container_of(
+		work, struct mca_wireless_quick_charge_info,
+		ovp_monitor_work.work);
+	int vbat = 0, cycle_count = 0;
+
+	(void)strategy_class_fg_ops_get_voltage(&vbat);
+	(void)strategy_class_fg_ops_get_cyclecount(&cycle_count);
+	mca_log_info(
+		"ovp_check: normal_vterm = %d, vbat = %d, cycle_count = %d\n",
+		info->proc_data.normal_vterm, vbat, cycle_count);
+
+	if (!info->proc_data.enable_quickchg)
+		return;
+
+	if (info->proc_data.normal_vterm > 0 &&
+	    vbat > info->proc_data.normal_vterm) {
+		mca_log_info("ovp_check: vbat too high, stop quick charge\n");
+		if (cycle_count > 800) {
+			cancel_delayed_work_sync(&info->monitor_work);
+			mca_wireless_quick_charge_stop_charging(info);
+			info->proc_data.charge_flag =
+				MCA_QUICK_CHG_STS_CHARGE_FAILED;
+		} else if (cycle_count >= 301) {
+			info->proc_data.ovp_cnt++;
+			cancel_delayed_work_sync(&info->monitor_work);
+			mca_wireless_quick_charge_stop_charging(info);
+			if (info->proc_data.ovp_cnt >= 2)
+				info->proc_data.charge_flag =
+					MCA_QUICK_CHG_STS_CHARGE_FAILED;
+		}
+	}
+
+	if (info->proc_data.enable_quickchg)
+		schedule_delayed_work(
+			&info->ovp_monitor_work,
+			msecs_to_jiffies(
+				MCA_WLS_QUICK_CHG_OVP_MONITOR_INTERVAL_MS));
 }
 
 static int mca_wireless_quick_charge_get_status(int status, void *value,
@@ -2664,6 +2827,44 @@ static void mca_wireless_quick_charge_parse_vstep_para(
 	}
 }
 
+static void mca_wireless_quick_charge_parse_cp_ovp_spec(
+	struct mca_wireless_quick_charge_info *info)
+{
+	struct device_node *node = info->dev->of_node;
+	u32 data[CP_OVP_SPEC_MAX_GROUP * MCA_WLS_QUICK_CHG_CP_OVP_SPEC_MAX] = {
+		0
+	};
+	int len, row, col, rows;
+
+	len = mca_parse_dts_u32_count(node, "cp_ovp_spec",
+				      CP_OVP_SPEC_MAX_GROUP,
+				      MCA_WLS_QUICK_CHG_CP_OVP_SPEC_MAX);
+	if (len < 0) {
+		mca_log_err("count cp ovp spec failed\n");
+		return;
+	}
+
+	if (mca_parse_dts_u32_array(node, "cp_ovp_spec", data, len)) {
+		mca_log_err("parse cp ovp spec data failed\n");
+		return;
+	}
+
+	rows = min_t(int, len / MCA_WLS_QUICK_CHG_CP_OVP_SPEC_MAX,
+		     CP_OVP_SPEC_MAX_GROUP);
+	for (row = 0; row < rows; row++) {
+		col = row * MCA_WLS_QUICK_CHG_CP_OVP_SPEC_MAX;
+		info->cp_ovp_spec[row].min_cc =
+			data[col + MCA_WLS_QUICK_CHG_CP_OVP_MIN_CC];
+		info->cp_ovp_spec[row].max_cc =
+			data[col + MCA_WLS_QUICK_CHG_CP_OVP_MAX_CC];
+		info->cp_ovp_spec[row].max_vterm_diff =
+			data[col + MCA_WLS_QUICK_CHG_CP_OVP_MAX_VTERM_DIFF];
+		info->cp_ovp_spec[row].max_soc =
+			data[col + MCA_WLS_QUICK_CHG_CP_OVP_MAX_SOC];
+	}
+	info->cp_ovp_spec_size = rows;
+}
+
 static void mca_wireless_quick_charge_parse_chg_mode_info(
 	struct device_node *node, struct mca_wireless_quick_charge_info *info)
 
@@ -2791,6 +2992,8 @@ mca_wireless_quick_charge_parse_dt(struct mca_wireless_quick_charge_info *info)
 				MCA_WLS_QUICK_CHG_MIN_VBAT_DEFAULT);
 	(void)mca_parse_dts_u32(node, "max_vbat", &info->max_vbat,
 				MCA_WLS_QUICK_CHG_MAX_VBAT_DEFAULT);
+	(void)mca_parse_dts_u32(node, "exit_fcc", &info->exit_fcc,
+				MCA_WLS_QUICK_CHG_EXIT_FCC);
 	(void)mca_parse_dts_u32(node, "recharge_vbat", &info->recharge_vbat,
 				MCA_WLS_QUICK_CHG_RECHARGE_VBAT_DEFAULT);
 	(void)mca_parse_dts_u32(node, "die_temp_max", &info->die_temp_max,
@@ -2805,6 +3008,11 @@ mca_wireless_quick_charge_parse_dt(struct mca_wireless_quick_charge_info *info)
 					&info->try_single_cp_fcc, 6000);
 	info->has_gbl_batt_para =
 		of_property_read_bool(node, "has-global-batt-para");
+	(void)mca_parse_dts_u32(node, "rx-die-temp-thre",
+				&info->rx_die_temp_thre,
+				MCA_WLS_QUICK_CHG_RX_DIE_TEMP_THRE_DEFAULT);
+	(void)mca_parse_dts_u32(node, "rx-high-die-temp-fcc",
+				&info->rx_high_die_temp_fcc, 0);
 	(void)mca_parse_dts_u32(node, "support-hall", &info->support_hall, 0);
 	info->support_base_flip =
 		of_property_read_bool(node, "support-base-flip");
@@ -2815,6 +3023,7 @@ mca_wireless_quick_charge_parse_dt(struct mca_wireless_quick_charge_info *info)
 	mca_wireless_quick_charge_parse_chg_mode_info(node, info);
 	/* charge para */
 	mca_wireless_quick_charge_parse_vstep_para(info);
+	mca_wireless_quick_charge_parse_cp_ovp_spec(info);
 	ret = mca_wireless_quick_charge_parse_batt_info(info, 0);
 	if (info->support_base_flip) {
 		mca_log_err("parse mode for paraller batt\n");
@@ -3056,6 +3265,8 @@ static int mca_wireless_quick_charge_probe(struct platform_device *pdev)
 
 	INIT_DELAYED_WORK(&info->monitor_work,
 			  mca_wireless_quick_charge_monitor_work);
+	INIT_DELAYED_WORK(&info->ovp_monitor_work,
+			  mca_wireless_quick_charge_ovp_monitor_work);
 
 	(void)mca_strategy_ops_register(STRATEGY_FUNC_TYPE_QUICK_WIRELESS,
 					mca_wireless_quick_charge_process_event,
@@ -3077,6 +3288,12 @@ static int mca_wireless_quick_charge_probe(struct platform_device *pdev)
 
 static void mca_wireless_quick_charge_remove(struct platform_device *pdev)
 {
+	struct mca_wireless_quick_charge_info *info = platform_get_drvdata(pdev);
+
+	if (info) {
+		cancel_delayed_work_sync(&info->monitor_work);
+		cancel_delayed_work_sync(&info->ovp_monitor_work);
+	}
 }
 
 static void mca_wireless_quick_charge_shutdown(struct platform_device *pdev)

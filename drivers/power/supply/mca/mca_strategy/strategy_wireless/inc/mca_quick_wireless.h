@@ -57,6 +57,7 @@
 #define MCA_WLS_QUICK_CHG_RECHARGE_VBAT_DEFAULT 4300
 #define MCA_WLS_QUICK_CHG_MAX_TDIE_DEFAULT 125
 #define MCA_WLS_QUICK_CHG_MAX_TADP_DEFAULT 125
+#define MCA_WLS_QUICK_CHG_RX_DIE_TEMP_THRE_DEFAULT 100
 #define MCA_WLS_QUICK_CHG_SINGLE_DIV4_CURR_TH 9200
 #define MCA_WLS_QUICK_CHG_SINGLE_DIV2_CURR_TH 0
 #define MCA_WLS_QUICK_CHG_SINGLE_DIV1_CURR_TH 0
@@ -85,6 +86,7 @@
 #define MCA_WLS_QUICK_CHG_NORMAL_INTERVAL_MS 1000
 #define MCA_WLS_QUICK_CHG_SLOW_INTERVAL_MS 2000
 #define MCA_WLS_QUICK_CHG_FAST_INTERVAL 1000
+#define MCA_WLS_QUICK_CHG_OVP_MONITOR_INTERVAL_MS 100
 #define MCA_WLS_QUICK_CHG_STEP_THRESHOLD_MV 100
 
 #define MCA_WLS_QUICK_CHG_MAX_ERR_COUNT 10
@@ -163,6 +165,23 @@ enum mca_wireless_quick_charge_volt_step_para_ele {
 	MCA_WLS_QUICK_CHG_CURRENT,
 	MCA_WLS_QUICK_CHG_VSTEP_RATIO,
 	MCA_WLS_QUICK_CHG_VSTEP_PARA_MAX,
+};
+
+/* cp ovp spec */
+#define CP_OVP_SPEC_MAX_GROUP 10
+enum mca_wireless_quick_charge_cp_ovp_spec_ele {
+	MCA_WLS_QUICK_CHG_CP_OVP_MIN_CC = 0,
+	MCA_WLS_QUICK_CHG_CP_OVP_MAX_CC,
+	MCA_WLS_QUICK_CHG_CP_OVP_MAX_VTERM_DIFF,
+	MCA_WLS_QUICK_CHG_CP_OVP_MAX_SOC,
+	MCA_WLS_QUICK_CHG_CP_OVP_SPEC_MAX,
+};
+
+struct mca_wireless_quick_charge_cp_ovp_spec {
+	int min_cc;
+	int max_cc;
+	int max_vterm_diff;
+	int max_soc;
 };
 
 enum mca_wireless_quick_charge_charge_work_cp {
@@ -294,6 +313,9 @@ struct mca_wireless_quick_charge_process_data {
 	int enable_quickchg;
 	int debug_qc_ichg;
 	int sw_cv_cur;
+	int normal_vterm;
+	int ovp_cnt;
+	int decrease_sum;
 
 	int startup_icl_target_ma;
 	int startup_init_up_mv;
@@ -327,6 +349,7 @@ struct mca_wireless_quick_charge_info {
 	struct mca_votable *flip_charge_curr_voter;
 	int thermal_flip_current;
 	struct delayed_work monitor_work;
+	struct delayed_work ovp_monitor_work;
 	struct mca_votable *voter[MCA_WLS_QUICK_CHG_CH_MAX * CHG_MODE_MAX];
 
 	//dt_config
@@ -335,6 +358,7 @@ struct mca_wireless_quick_charge_info {
 	int cp_chip_vendor;
 	int min_vbat;
 	int max_vbat;
+	int exit_fcc;
 	int recharge_vbat;
 	int die_temp_max;
 	int adp_temp_max;
@@ -350,10 +374,15 @@ struct mca_wireless_quick_charge_info {
 	int max_rx_vout_request;
 	int sw_cv_taper_reduce_cv;
 	int has_gbl_batt_para;
+	int rx_die_temp_thre;
+	int rx_high_die_temp_fcc;
 	int support_hall;
 	bool support_base_flip;
 	struct mca_wireless_quick_charge_volt_step_para
 		vstep_para[VSTEP_PARA_MAX_GROUP];
+	int cp_ovp_spec_size;
+	struct mca_wireless_quick_charge_cp_ovp_spec
+		cp_ovp_spec[CP_OVP_SPEC_MAX_GROUP];
 	struct mca_wireless_quick_charge_batt_para_info batt_para[FG_IC_MAX];
 	struct mca_wireless_quick_charge_batt_para_info
 		base_flip_para[FG_SITE_MAX];
