@@ -146,8 +146,24 @@ int mca_battery_shutdown_parse_dt(void *data)
 	struct mca_battery_shutdown_temp_para_info *temp_info;
 	const struct mca_hwid *hwid = mca_get_hwid_info();
 	const char *dev_name = NULL;
-	bool is_gl_unit, use_cc_gl, use_dod_gl, notsupport_dod_gl;
+	bool is_gl_unit, has_global_shutdown_para;
+	bool use_cc_gl = false, use_dod_gl = false, notsupport_dod_gl;
 	int retry;
+
+	fg->support_vpack_low_shutdown =
+		of_property_read_bool(node, "support-vpack-low-shutdown");
+	has_global_shutdown_para =
+		of_property_read_bool(node, "has_global_shutdown_para");
+	is_gl_unit = hwid && hwid->country_version != CountryCN;
+	if (has_global_shutdown_para && is_gl_unit) {
+		struct device_node *gl_node = of_find_node_by_name(
+			NULL, "strategy_fg_shutdown_para_global");
+		if (gl_node)
+			node = gl_node;
+		else
+			mca_log_err(
+				"strategy_fg_shutdown_para_global node not found, fallback to default\n");
+	}
 
 	rc = mca_parse_dts_u32(node, "vcutoff_shutdown_delay",
 			       &fg->vcutoff_shutdown_delay,
@@ -161,11 +177,14 @@ int mca_battery_shutdown_parse_dt(void *data)
 		return rc;
 	}
 
-	is_gl_unit = hwid && hwid->country_version != CountryCN;
-	use_cc_gl = is_gl_unit &&
-		    of_property_read_bool(node, "support-cc-vcutoff-global");
-	use_dod_gl = is_gl_unit &&
-		     of_property_read_bool(node, "support-dod-vcutoff-global");
+	if (!has_global_shutdown_para) {
+		use_cc_gl = is_gl_unit &&
+			    of_property_read_bool(node,
+						  "support-cc-vcutoff-global");
+		use_dod_gl = is_gl_unit &&
+			     of_property_read_bool(
+				     node, "support-dod-vcutoff-global");
+	}
 	notsupport_dod_gl =
 		of_property_read_bool(node, "notsupport-dod-vcutoff-global");
 
@@ -261,9 +280,13 @@ int mca_battery_shutdown_parse_dt(void *data)
 
 	fg->support_dod_vcutoff =
 		of_property_read_bool(node, "support-dod-vcutoff");
-	if (is_gl_unit && notsupport_dod_gl)
+	fg->support_dod_vcutoff_v2 =
+		of_property_read_bool(node, "support-dod-vcutoff-v2");
+	if (is_gl_unit && notsupport_dod_gl) {
 		fg->support_dod_vcutoff = false;
-	if (fg->support_dod_vcutoff) {
+		fg->support_dod_vcutoff_v2 = false;
+	}
+	if (fg->support_dod_vcutoff || fg->support_dod_vcutoff_v2) {
 		array_len = mca_parse_dts_count_strings(
 			node, use_dod_gl ? "dod_vcutoff_cfg_gl" : "dod_vcutoff_cfg",
 			BATTERY_TEMP_PARA_MAX_GROUP,
@@ -335,8 +358,6 @@ int mca_battery_shutdown_parse_dt(void *data)
 					WEIGHT_LEVEL_MAX);
 	}
 
-	fg->support_vpack_low_shutdown =
-		of_property_read_bool(node, "support-vpack-low-shutdown");
 	return 0;
 
 error:
@@ -355,7 +376,8 @@ int mca_battery_shutdown_update_vcutoff_para(void *data)
 	int vcutoff_shutdown_volt = 0, index = 0;
 	int temp = fg->batt_temperature / 10;
 
-	if (!fg->support_cc_vcutoff && !fg->support_dod_vcutoff)
+	if (!fg->support_cc_vcutoff && !fg->support_dod_vcutoff &&
+	    !fg->support_dod_vcutoff_v2)
 		return -1;
 
 	if (fg->support_cc_vcutoff) {
@@ -432,7 +454,7 @@ int mca_battery_shutdown_update_vcutoff_para(void *data)
 			cur_vcuttoff_index);
 	}
 
-	if (fg->support_dod_vcutoff) {
+	if (fg->support_dod_vcutoff || fg->support_dod_vcutoff_v2) {
 		int cur_temp_index = -1;
 		int cur_vcuttoff_index = -1;
 		struct mca_battery_shutdown_vcutoff_para_info *vcutoff_info;

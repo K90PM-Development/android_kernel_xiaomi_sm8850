@@ -675,7 +675,7 @@ static int strategy_fg_get_dod_count(void *data, int *value)
 	    count_lowtemp = 0;
 	int ret = 0;
 
-	if (!fg->support_dod_vcutoff)
+	if (!fg->support_dod_vcutoff && !fg->support_dod_vcutoff_v2)
 		return 0;
 
 	if (fg->fake_dod_count) {

@@ -253,6 +253,7 @@ struct strategy_fg {
 	bool support_cc_vcutoff;
 	bool is_nvt_unique_scheme;
 	bool support_dod_vcutoff;
+	bool support_dod_vcutoff_v2;
 	bool support_vpack_low_shutdown;
 	bool support_full_design_gl;
 	bool support_dynamic_capacity_comp;
