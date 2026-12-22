@@ -67,8 +67,7 @@ static int strategy_quickchg_update_cp_fsw(struct mca_quick_charge_info *info,
 					   int fsw_target);
 static void
 strategy_quickchg_enable_buck_charging(struct mca_quick_charge_info *info,
-				       int buck_icl_val, int buck_fcc_val,
-				       bool enable);
+				       int cur_max, bool force_disable);
 static void update_batt_para(struct mca_quick_charge_info *info);
 
 static int mca_quick_charge_msleep(int ms, struct mca_quick_charge_info *info)
@@ -515,9 +514,8 @@ static void mca_quick_charge_stop_charging(struct mca_quick_charge_info *info)
 			platform_class_cp_set_mode(CP_ROLE_SLAVE,
 						   CP_MODE_FORWARD_2_1);
 	}
-	if (info->en_buck_parallel_chg && info->proc_data.cp_iic_ok) {
-		strategy_quickchg_enable_buck_charging(info, 0, 0, false);
-	}
+	if (info->en_buck_parallel_chg)
+		strategy_quickchg_enable_buck_charging(info, 0, true);
 	if (info->pmic_single_cp_chg) {
 		mca_vote_override(info->term_volt_voter, "single_cp_pmic",
 				  false, 0);
@@ -707,6 +705,8 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 	struct adapter_power_cap *cap_info;
 
 	for (i = 0; i < ADAPTER_CAP_MAX_NR; i++) {
+		int div_cap_max;
+
 		if (info->proc_data.adp_info[i].cap_info.max_voltage == 0)
 			break;
 
@@ -714,8 +714,12 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 		adp_mode = info->proc_data.adp_info[i].adp_mode;
 		if (info->cur_support_mode & adp_mode &
 		    MCA_QUICK_CHG_MODE_DIV_4) {
-			ibat_tmp = min(info->div_max_curr[CHG_MODE_DIV4],
-				       cap_info->max_current * 4);
+			div_cap_max = info->proc_data.adp_type ==
+					      XM_CHARGER_TYPE_PPS ?
+					      min(info->div_max_curr[CHG_MODE_DIV4],
+						  info->non_mi_pps_max_curr[CHG_MODE_DIV4]) :
+					      info->div_max_curr[CHG_MODE_DIV4];
+			ibat_tmp = min(div_cap_max, cap_info->max_current * 4);
 			if (ibat_tmp >= ibat_max[CHG_MODE_DIV4] &&
 			    cap_info->max_current >=
 				    adp_max_cur[CHG_MODE_DIV4]) {
@@ -730,8 +734,12 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 
 		if (info->cur_support_mode & adp_mode &
 		    MCA_QUICK_CHG_MODE_DIV_2) {
-			ibat_tmp = min(info->div_max_curr[CHG_MODE_DIV2],
-				       cap_info->max_current * 2);
+			div_cap_max = info->proc_data.adp_type ==
+					      XM_CHARGER_TYPE_PPS ?
+					      min(info->div_max_curr[CHG_MODE_DIV2],
+						  info->non_mi_pps_max_curr[CHG_MODE_DIV2]) :
+					      info->div_max_curr[CHG_MODE_DIV2];
+			ibat_tmp = min(div_cap_max, cap_info->max_current * 2);
 			if (ibat_tmp >= ibat_max[CHG_MODE_DIV2] &&
 			    cap_info->max_current >=
 				    adp_max_cur[CHG_MODE_DIV2]) {
@@ -746,8 +754,12 @@ mca_quick_charge_select_cur_work_mode(struct mca_quick_charge_info *info)
 
 		if (info->cur_support_mode & adp_mode &
 		    MCA_QUICK_CHG_MODE_DIV_1) {
-			ibat_tmp = min(info->div_max_curr[CHG_MODE_DIV1],
-				       cap_info->max_current * 1);
+			div_cap_max = info->proc_data.adp_type ==
+					      XM_CHARGER_TYPE_PPS ?
+					      min(info->div_max_curr[CHG_MODE_DIV1],
+						  info->non_mi_pps_max_curr[CHG_MODE_DIV1]) :
+					      info->div_max_curr[CHG_MODE_DIV1];
+			ibat_tmp = min(div_cap_max, cap_info->max_current * 1);
 			if (ibat_tmp >= ibat_max[CHG_MODE_DIV1] &&
 			    cap_info->max_current >=
 				    adp_max_cur[CHG_MODE_DIV1]) {
@@ -824,6 +836,8 @@ mca_quick_charge_update_work_mode_para(struct mca_quick_charge_info *info)
 		info->proc_data.single_curr =
 			info->div_single_curr[CHG_MODE_DIV1];
 		info->proc_data.max_curr = info->div_max_curr[CHG_MODE_DIV1];
+		info->proc_data.non_mi_pps_max_curr =
+			info->non_mi_pps_max_curr[CHG_MODE_DIV1];
 		info->proc_data.delta_ibat =
 			info->div_delta_ibat[CHG_MODE_DIV1];
 		info->proc_data.multi_ibus_th =
@@ -849,6 +863,8 @@ mca_quick_charge_update_work_mode_para(struct mca_quick_charge_info *info)
 		info->proc_data.single_curr =
 			info->div_single_curr[CHG_MODE_DIV2];
 		info->proc_data.max_curr = info->div_max_curr[CHG_MODE_DIV2];
+		info->proc_data.non_mi_pps_max_curr =
+			info->non_mi_pps_max_curr[CHG_MODE_DIV2];
 		info->proc_data.delta_ibat =
 			info->div_delta_ibat[CHG_MODE_DIV2];
 		info->proc_data.multi_ibus_th =
@@ -874,6 +890,8 @@ mca_quick_charge_update_work_mode_para(struct mca_quick_charge_info *info)
 		info->proc_data.single_curr =
 			info->div_single_curr[CHG_MODE_DIV4];
 		info->proc_data.max_curr = info->div_max_curr[CHG_MODE_DIV4];
+		info->proc_data.non_mi_pps_max_curr =
+			info->non_mi_pps_max_curr[CHG_MODE_DIV4];
 		info->proc_data.delta_ibat =
 			info->div_delta_ibat[CHG_MODE_DIV4];
 		info->proc_data.multi_ibus_th =
@@ -2237,32 +2255,74 @@ mca_quick_charge_check_charge_done(struct mca_quick_charge_info *info)
 	}
 }
 
-static int mca_quick_charge_get_vstep(int cur_cap,
+static int mca_quick_charge_get_vstep(int cur_cap, int vbat_th,
 				      struct mca_quick_charge_info *info)
 {
 	int i;
 	int vstep = 0;
-	bool decrease = false;
+	int cycle_count = 0;
+	int vbat = info->proc_data.vbat[FG_IC_MASTER];
+	int cur_stage = info->proc_data.cur_stage[FG_IC_MASTER];
+	int volt_para_size =
+		info->proc_data.cur_volt_para[FG_IC_MASTER]->volt_para_size;
+	int final_vbat_th = info->proc_data.cur_volt_para[FG_IC_MASTER]
+				    ->volt_para[volt_para_size - 1]
+				    .voltage;
+	int vbat_gap = vbat_th - vbat;
+	bool is_cv_stage = cur_stage % 2;
 
-	if (cur_cap <= 0) {
-		cur_cap = -cur_cap;
-		decrease = true;
-	}
+	if (cur_cap > 0) {
+		if (cur_stage == (volt_para_size * 2 - 1))
+			return MCA_QUICK_CHG_DEFAULT_VSTEP;
 
-	/* cv can not add step */
-	if (info->proc_data.cur_stage[0] % 2 && !decrease)
-		return MCA_QUICK_CHG_DEFAULT_VSTEP;
+		(void)platform_fg_ops_get_cyclecount(FG_IC_MASTER,
+						     &cycle_count);
+		if (cycle_count >= MCA_QUICK_CHG_VSTEP_CYCLE_THR)
+			return MCA_QUICK_CHG_DEFAULT_VSTEP;
 
-	for (i = 0; i < VSTEP_PARA_MAX_GROUP; i++) {
-		if (!info->vstep_para[i].volt_ratio)
+		if (vbat >= final_vbat_th - MCA_QUICK_CHG_VSTEP_VBAT_GAP_THR)
+			return MCA_QUICK_CHG_DEFAULT_VSTEP;
+
+		for (i = 0; i < info->vstep_para_size; i++) {
+			if (!info->vstep_para[i].volt_ratio)
+				break;
+
+			if (info->vstep_para[i].volt_ratio !=
+				    info->proc_data.ratio ||
+			    cycle_count > info->vstep_para[i].cycle_count ||
+			    cur_cap < info->vstep_para[i].cur_gap ||
+			    vbat_gap < info->vstep_para[i].vbat_gap)
+				continue;
+
+			int vstep_ratio = is_cv_stage ?
+						  (info->vstep_para[i].vstep_ratio /
+						   2) :
+						  info->vstep_para[i].vstep_ratio;
+			vstep = MCA_QUICK_CHG_DEFAULT_VSTEP * vstep_ratio;
+			mca_log_info(
+				"cur_cap: %d, vbat_gap: %d, is_cv_stage: %d, vstep_ratio: %d, vstep: %d\n",
+				cur_cap, vbat_gap, is_cv_stage,
+				info->vstep_para[i].vstep_ratio, vstep);
 			break;
+		}
+	} else {
+		int abs_cur_cap = -cur_cap;
 
-		if (info->vstep_para[i].volt_ratio != info->proc_data.ratio)
-			continue;
+		for (i = 0; i < info->vstep_dec_para_size; i++) {
+			if (!info->vstep_dec_para[i].volt_ratio)
+				break;
 
-		if (info->vstep_para[i].cur_gap <= cur_cap) {
+			if (info->vstep_dec_para[i].volt_ratio !=
+				    info->proc_data.ratio ||
+			    abs_cur_cap < info->vstep_dec_para[i].cur_gap)
+				continue;
+
 			vstep = MCA_QUICK_CHG_DEFAULT_VSTEP *
-				info->vstep_para[i].vstep_ratio;
+				info->vstep_dec_para[i].vstep_ratio;
+			mca_log_info(
+				"cur_cap: %d, vstep_ratio: %d, vstep: %d\n",
+				abs_cur_cap,
+				info->vstep_dec_para[i].vstep_ratio, vstep);
 			break;
 		}
 	}
@@ -2439,6 +2499,9 @@ static int mca_quick_charge_select_max_ibat(struct mca_quick_charge_info *info)
 	if (proc_data->max_adap_ibat)
 		cur_max = min(cur_max, proc_data->max_adap_ibat);
 	cur_max = min(cur_max, proc_data->max_adp_curr * proc_data->ratio);
+	if (proc_data->adp_type == XM_CHARGER_TYPE_PPS &&
+	    proc_data->non_mi_pps_max_curr)
+		cur_max = min(cur_max, proc_data->non_mi_pps_max_curr);
 	if (info->support_base_flip && proc_data->sw_ocp_curr)
 		cur_max = min(cur_max, proc_data->sw_ocp_curr);
 	/* will overcharge when cur_max < cur_in and terminate by cp. */
@@ -2774,48 +2837,44 @@ strategy_quickchg_pmic_single_cp_charging(struct mca_quick_charge_info *info,
 
 static void
 strategy_quickchg_enable_buck_charging(struct mca_quick_charge_info *info,
-				       int buck_icl_val, int buck_fcc_val,
-				       bool enable)
+				       int cur_max, bool force_disable)
 {
-	int ret = 0;
 	bool cp_enabled = false;
-	static bool enable_once = true;
-	static bool disable_once = false;
-	ret |= platform_class_cp_get_charging_enabled(
-		info->proc_data.cur_work_cp, &cp_enabled);
-	mca_quick_charge_update_ibus(info);
-	if (enable && cp_enabled && enable_once &&
-	    info->proc_data.ibus > 2500) {
-		enable_once = false;
-		disable_once = true;
+
+	if (!force_disable) {
+		(void)platform_class_cp_get_charging_enabled(
+			info->proc_data.cur_work_cp, &cp_enabled);
+		mca_quick_charge_update_ibus(info);
+	}
+
+	if (info->buck_parallel_en &&
+	    (force_disable ||
+	     (cur_max < info->buck_dis_th[0] && info->proc_data.ibus > 0 &&
+	      info->proc_data.ibus < info->buck_dis_th[1]))) {
+		mca_log_info("disable parallel charging! cp_total_ibus: %d\n",
+			     info->proc_data.ibus);
+		platform_class_buckchg_ops_set_buck_fsw(MAIN_BUCK_CHARGER,
+							5000);
+		mca_vote(info->input_suspend_voter, "wire_qc", true, 1);
+		mca_vote_override(info->buck_input_voter, "parallel", false, 0);
+		mca_vote_override(info->buck_charge_curr_voter, "parallel",
+				  false, 0);
+		info->buck_parallel_en = false;
+	} else if (!force_disable && !info->buck_parallel_en && cp_enabled &&
+		   cur_max >= info->buck_en_th[0] &&
+		   info->proc_data.ibus > info->buck_en_th[1]) {
+		mca_log_info("enable parallel charging! cp_total_ibus: %d\n",
+			     info->proc_data.ibus);
 		platform_class_buckchg_ops_set_buck_fsw(MAIN_BUCK_CHARGER,
 							18000);
 		mca_vote(info->input_suspend_voter, "wire_qc", false, 0);
-		mca_vote_override(info->buck_input_voter, "icl_limit", true,
-				  buck_icl_val); // ICL
-		mca_vote_override(info->buck_charge_curr_voter, "fcc_limit",
-				  true, buck_fcc_val); // FCC
+		mca_vote_override(info->buck_input_voter, "parallel", true,
+				  info->buck_icl_fcc_curr[0]);
+		mca_vote_override(info->buck_charge_curr_voter, "parallel",
+				  true, info->buck_icl_fcc_curr[1]);
 		platform_class_buckchg_ops_set_restart_aicl(MAIN_BUCK_CHARGER,
 							    true);
-		mca_log_err(
-			"enable buck parallel charging, pmih_fcc :%d, pmih_icl :%d\n",
-			buck_fcc_val, buck_icl_val);
-	} else if (!enable && disable_once) {
-		if (info->proc_data.ibus > 0 && info->proc_data.ibus < 3850) {
-			disable_once = false;
-			enable_once = true;
-			platform_class_buckchg_ops_set_buck_fsw(
-				MAIN_BUCK_CHARGER, 5000);
-			mca_vote(info->input_suspend_voter, "wire_qc", true, 1);
-			mca_vote_override(info->buck_input_voter, "icl_limit",
-					  false, buck_icl_val); // ICL
-			mca_vote_override(info->buck_charge_curr_voter,
-					  "fcc_limit", false,
-					  buck_fcc_val); // FCC
-			mca_log_err(
-				"disable buck parallel charging!, ibus: %d\n",
-				info->proc_data.ibus);
-		}
+		info->buck_parallel_en = true;
 	}
 }
 
@@ -2865,7 +2924,7 @@ static int mca_quick_charge_regulation(struct mca_quick_charge_info *info)
 	}
 
 	vbat_th = mca_quick_charge_select_min_vbatt_th(info);
-	vstep = mca_quick_charge_get_vstep(cur_max - ibat, info);
+	vstep = mca_quick_charge_get_vstep(cur_max - ibat, vbat_th, info);
 
 	if (info->proc_data.adp_type != XM_CHARGER_TYPE_PPS) {
 		info->proc_data.ibus_compensation = 0;
@@ -2921,7 +2980,12 @@ static int mca_quick_charge_regulation(struct mca_quick_charge_info *info)
 		} else if (ibus - info->proc_data.ibus_compensation <
 				   (cur_max - info->proc_data.delta_ibat) /
 					   info->proc_data.ratio &&
-			   ibat < cur_max - info->proc_data.delta_ibat) {
+			   ibus < info->proc_data.max_adp_curr -
+					  info->adapter_ibus_compensation &&
+			   ibat < cur_max - info->proc_data.delta_ibat &&
+			   ibat < info->real_curr_max -
+					  info->proc_data.delta_ibat &&
+			   ibat < info->real_curr_max) {
 			final_vstep = vstep;
 		} else {
 			final_vstep = 0;
@@ -2934,7 +2998,12 @@ static int mca_quick_charge_regulation(struct mca_quick_charge_info *info)
 		} else if (ibus - info->proc_data.ibus_compensation <
 				   (cur_max - info->proc_data.delta_ibat) /
 					   info->proc_data.ratio &&
-			   ibat < cur_max - info->proc_data.delta_ibat) {
+			   ibus < info->proc_data.max_adp_curr -
+					  info->adapter_ibus_compensation &&
+			   ibat < cur_max - info->proc_data.delta_ibat &&
+			   ibat < info->real_curr_max -
+					  info->proc_data.delta_ibat &&
+			   ibat < info->real_curr_max) {
 			final_vstep = vbat < vbat_th - 10 ?
 					      vstep :
 					      MCA_QUICK_CHG_DEFAULT_VSTEP;
@@ -2969,22 +3038,8 @@ static int mca_quick_charge_regulation(struct mca_quick_charge_info *info)
 			ibus_buck, aicl_status, master_ibus, slave_ibus);
 	}
 
-	/*
-	 * TODO: Implement buck parallel charging logic
-	 */
-	if (info->en_buck_parallel_chg && cur_max > 16000) {
-		if (0 /*mca_quick_charge_is_en_buck_hwid()*/) {
-			strategy_quickchg_enable_buck_charging(
-				info, info->buck_icl_fcc_curr[0],
-				info->buck_icl_fcc_curr[1], true);
-		} else {
-			strategy_quickchg_enable_buck_charging(
-				info, info->buck_icl_fcc_curr[0] - 500,
-				info->buck_icl_fcc_curr[1] - 2000, true);
-		}
-	} else if (info->en_buck_parallel_chg) {
-		strategy_quickchg_enable_buck_charging(info, 0, 0, false);
-	}
+	if (info->en_buck_parallel_chg)
+		strategy_quickchg_enable_buck_charging(info, cur_max, false);
 
 	/*
 	 * TODO: Implement buck parallel charging logic
@@ -4184,20 +4239,46 @@ mca_quick_charge_parse_vstep_para(struct mca_quick_charge_info *info)
 	len = mca_parse_dts_string_array(node, "vstep_para", data,
 					 VSTEP_PARA_MAX_GROUP,
 					 MCA_QUICK_CHG_VSTEP_PARA_MAX);
-	if (len < 0)
-		return;
-
-	for (row = 0; row < len / MCA_QUICK_CHG_VSTEP_PARA_MAX; row++) {
-		col = row * MCA_QUICK_CHG_VSTEP_PARA_MAX +
-		      MCA_QUICK_CHG_VOLT_RATIO;
-		info->vstep_para[row].volt_ratio = data[col];
-		col = row * MCA_QUICK_CHG_VSTEP_PARA_MAX +
-		      MCA_QUICK_CHG_CURRENT;
-		info->vstep_para[row].cur_gap = data[col];
-		col = row * MCA_QUICK_CHG_VSTEP_PARA_MAX +
-		      MCA_QUICK_CHG_VSTEP_RATIO;
-		info->vstep_para[row].vstep_ratio = data[col];
+	if (len >= 0) {
+		info->vstep_para_size = len / MCA_QUICK_CHG_VSTEP_PARA_MAX;
+		for (row = 0; row < info->vstep_para_size; row++) {
+			col = row * MCA_QUICK_CHG_VSTEP_PARA_MAX;
+			info->vstep_para[row].volt_ratio =
+				data[col + MCA_QUICK_CHG_VOLT_RATIO];
+			info->vstep_para[row].cycle_count =
+				data[col + MCA_QUICK_CHG_CYCLE_COUNT];
+			info->vstep_para[row].cur_gap =
+				data[col + MCA_QUICK_CHG_CURRENT];
+			info->vstep_para[row].vbat_gap =
+				data[col + MCA_QUICK_CHG_VBAT_GAP];
+			info->vstep_para[row].vstep_ratio =
+				data[col + MCA_QUICK_CHG_VSTEP_RATIO];
+		}
 	}
+
+	memset(data, 0, sizeof(data));
+	len = mca_parse_dts_string_array(node, "vstep_dec_para", data,
+					 VSTEP_PARA_MAX_GROUP,
+					 MCA_QUICK_CHG_VSTEP_PARA_MAX);
+	if (len >= 0) {
+		info->vstep_dec_para_size = len / MCA_QUICK_CHG_VSTEP_PARA_MAX;
+		for (row = 0; row < info->vstep_dec_para_size; row++) {
+			col = row * MCA_QUICK_CHG_VSTEP_PARA_MAX;
+			info->vstep_dec_para[row].volt_ratio =
+				data[col + MCA_QUICK_CHG_VOLT_RATIO];
+			info->vstep_dec_para[row].cycle_count =
+				data[col + MCA_QUICK_CHG_CYCLE_COUNT];
+			info->vstep_dec_para[row].cur_gap =
+				data[col + MCA_QUICK_CHG_CURRENT];
+			info->vstep_dec_para[row].vbat_gap =
+				data[col + MCA_QUICK_CHG_VBAT_GAP];
+			info->vstep_dec_para[row].vstep_ratio =
+				data[col + MCA_QUICK_CHG_VSTEP_RATIO];
+		}
+	}
+
+	mca_log_info("vstep_para_size: %d, vstep_dec_para_size: %d\n",
+		     info->vstep_para_size, info->vstep_dec_para_size);
 }
 
 static void mca_quick_charge_parse_pmic_single_cp_charging_info(
@@ -4296,14 +4377,6 @@ mca_quick_charge_parse_chg_mode_info(struct device_node *node,
 			MCA_QUICK_CHG_SINGLE_DIV4_CURR_TH;
 	} else {
 		memcpy(info->div_single_curr, idata, sizeof(idata));
-		if (info->en_buck_parallel_chg) {
-			/*
-			* TODO: Implement buck parallel charging logic
-			*/
-			if (0 /*!mca_quick_charge_is_en_buck_hwid()*/) {
-				info->div_single_curr[CHG_MODE_DIV4] = 19000;
-			}
-		}
 	}
 	mca_log_info("div_single_curr %d %d %d\n",
 		     info->div_single_curr[CHG_MODE_DIV1],
@@ -4318,6 +4391,23 @@ mca_quick_charge_parse_chg_mode_info(struct device_node *node,
 	}
 	mca_log_info("buck_icl_fcc_curr %d %d\n", info->buck_icl_fcc_curr[0],
 		     info->buck_icl_fcc_curr[1]);
+	ret = mca_parse_dts_u32_array(node, "buck_en_th", curr_data, 2);
+	if (ret) {
+		info->buck_en_th[0] = MCA_QUICK_CHG_BUCK_EN_CUR_MAX_TH;
+		info->buck_en_th[1] = MCA_QUICK_CHG_BUCK_EN_IBUS_TH;
+	} else {
+		memcpy(info->buck_en_th, curr_data, sizeof(curr_data));
+	}
+	ret = mca_parse_dts_u32_array(node, "buck_dis_th", curr_data, 2);
+	if (ret) {
+		info->buck_dis_th[0] = MCA_QUICK_CHG_BUCK_DIS_CUR_MAX_TH;
+		info->buck_dis_th[1] = MCA_QUICK_CHG_BUCK_DIS_IBUS_TH;
+	} else {
+		memcpy(info->buck_dis_th, curr_data, sizeof(curr_data));
+	}
+	mca_log_info("buck_en_th %d %d, buck_dis_th %d %d\n",
+		     info->buck_en_th[0], info->buck_en_th[1],
+		     info->buck_dis_th[0], info->buck_dis_th[1]);
 	ret = mca_parse_dts_u32_array(node, "div_max_curr", idata,
 				      CHG_MODE_MAX);
 	if (ret) {
@@ -4330,10 +4420,26 @@ mca_quick_charge_parse_chg_mode_info(struct device_node *node,
 	} else {
 		memcpy(info->div_max_curr, idata, sizeof(idata));
 	}
-	mca_log_info("div_delta_volt %d %d %d\n",
+	mca_log_info("div_max_curr %d %d %d\n",
 		     info->div_max_curr[CHG_MODE_DIV1],
 		     info->div_max_curr[CHG_MODE_DIV2],
 		     info->div_max_curr[CHG_MODE_DIV4]);
+	ret = mca_parse_dts_u32_array(node, "non_mi_pps_max_curr", idata,
+				      CHG_MODE_MAX);
+	if (ret) {
+		info->non_mi_pps_max_curr[CHG_MODE_DIV1] =
+			MCA_QUICK_CHG_SINGLE_DIV1_CURR_TH;
+		info->non_mi_pps_max_curr[CHG_MODE_DIV2] =
+			MCA_QUICK_CHG_SINGLE_DIV2_CURR_TH;
+		info->non_mi_pps_max_curr[CHG_MODE_DIV4] =
+			MCA_QUICK_CHG_SINGLE_DIV4_CURR_TH;
+	} else {
+		memcpy(info->non_mi_pps_max_curr, idata, sizeof(idata));
+	}
+	mca_log_info("non_mi_pps_max_curr %d %d %d\n",
+		     info->non_mi_pps_max_curr[CHG_MODE_DIV1],
+		     info->non_mi_pps_max_curr[CHG_MODE_DIV2],
+		     info->non_mi_pps_max_curr[CHG_MODE_DIV4]);
 
 	ret = mca_parse_dts_u32_array(node, "multi_ibus_th", idata,
 				      CHG_MODE_MAX);
@@ -4432,10 +4538,14 @@ mca_quick_charge_parse_chg_mode_info(struct device_node *node,
 	} else {
 		memcpy(info->ibus_compensation, idata, sizeof(idata));
 	}
-	mca_log_info("ibus_compensation: %d %d %d\n",
+	mca_parse_dts_u32(node, "adapter_ibus_compensation",
+			  &info->adapter_ibus_compensation,
+			  MCA_QUICK_CHG_ADP_IBUS_COMP_DEFAULT);
+	mca_log_info("ibus_compensation: %d %d %d, adapter_ibus_compensation: %d\n",
 		     info->ibus_compensation[CHG_MODE_DIV1],
 		     info->ibus_compensation[CHG_MODE_DIV2],
-		     info->ibus_compensation[CHG_MODE_DIV4]);
+		     info->ibus_compensation[CHG_MODE_DIV4],
+		     info->adapter_ibus_compensation);
 
 	info->support_mode_switch =
 		(of_find_property(node, "support-cp-mode-switch", NULL) != NULL);
@@ -4572,6 +4682,8 @@ static int mca_quick_charge_parse_dt(struct mca_quick_charge_info *info)
 	(void)mca_parse_dts_u32(node, "pps_taper_vol_hys",
 				&info->pps_taper_vol_hys,
 				MCA_QUICK_CHG_PPS_TAPER_HYS);
+	(void)mca_parse_dts_u32(node, "real_curr_max", &info->real_curr_max,
+				MCA_QUICK_CHG_REAL_CURR_MAX_DEFAULT);
 	(void)mca_parse_dts_u32(node, "hardware_cv", &info->hardware_cv, 0);
 	info->support_cancel_compensation =
 		of_property_read_bool(node, "support_cancel_compensation");

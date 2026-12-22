@@ -68,6 +68,14 @@
 #define MCA_QUICK_CHG_SINGLE_DIV1_CURR_TH 5000
 #define MCA_QUICK_CHG_BUCK_ICL_CURR_TH 0
 #define MCA_QUICK_CHG_BUCK_FCC_CURR_TH 0
+#define MCA_QUICK_CHG_BUCK_EN_CUR_MAX_TH 15600
+#define MCA_QUICK_CHG_BUCK_EN_IBUS_TH 2500
+#define MCA_QUICK_CHG_BUCK_DIS_CUR_MAX_TH 15600
+#define MCA_QUICK_CHG_BUCK_DIS_IBUS_TH 3850
+#define MCA_QUICK_CHG_REAL_CURR_MAX_DEFAULT 12400
+#define MCA_QUICK_CHG_ADP_IBUS_COMP_DEFAULT 100
+#define MCA_QUICK_CHG_VSTEP_CYCLE_THR 800
+#define MCA_QUICK_CHG_VSTEP_VBAT_GAP_THR 100
 #define MCA_QUICK_CHG_PPS_BOOST_FCC_CURR_TH 11000
 #define MCA_QUICK_CHG_TERM_CURR_DEFAULT 565
 #define MCA_QUICK_CHG_TERM_VOLT_DEFAULT 4480
@@ -211,14 +219,18 @@ struct mca_quick_charge_volt_para {
 #define VSTEP_PARA_MAX_GROUP 16
 enum mca_quick_charge_volt_step_para_ele {
 	MCA_QUICK_CHG_VOLT_RATIO = 0,
+	MCA_QUICK_CHG_CYCLE_COUNT,
 	MCA_QUICK_CHG_CURRENT,
+	MCA_QUICK_CHG_VBAT_GAP,
 	MCA_QUICK_CHG_VSTEP_RATIO,
 	MCA_QUICK_CHG_VSTEP_PARA_MAX,
 };
 
 struct mca_quick_charge_volt_step_para {
 	int volt_ratio;
+	int cycle_count;
 	int cur_gap;
+	int vbat_gap;
 	int vstep_ratio;
 };
 
@@ -390,6 +402,7 @@ struct mca_quick_charge_process_data {
 	int delta_ibat;
 	int single_curr;
 	int max_curr;
+	int non_mi_pps_max_curr;
 	int open_path;
 	int multi_ibus_th;
 	int again_multi_ibus_th;
@@ -480,13 +493,19 @@ struct mca_quick_charge_info {
 	int die_temp_max;
 	int adp_temp_max;
 	int en_buck_parallel_chg;
+	bool buck_parallel_en;
+	int buck_en_th[2];  /* [0]=cur_max_en_th, [1]=cp_ibus_en_th */
+	int buck_dis_th[2]; /* [0]=cur_max_dis_th, [1]=cp_ibus_dis_th */
 	int fv_hys_delta_mv;
 	int curr_terminate_ratio;
 	int buck_icl_fcc_curr[2];
+	int real_curr_max;
+	int adapter_ibus_compensation;
 	int div_delta_ibat[CHG_MODE_MAX];
 	int div_delta_volt[CHG_MODE_MAX];
 	int div_single_curr[CHG_MODE_MAX];
 	int div_max_curr[CHG_MODE_MAX];
+	int non_mi_pps_max_curr[CHG_MODE_MAX];
 	int open_path_th[CHG_MODE_MAX];
 	int multi_ibus_th[CHG_MODE_MAX];
 	int again_multi_ibus_th[CHG_MODE_MAX];
@@ -521,7 +540,10 @@ struct mca_quick_charge_info {
 	int has_gbl_batt_para;
 	bool taper_done_no_retry;
 	bool pd_switch_to_pmic;
+	int vstep_para_size;
+	int vstep_dec_para_size;
 	struct mca_quick_charge_volt_step_para vstep_para[VSTEP_PARA_MAX_GROUP];
+	struct mca_quick_charge_volt_step_para vstep_dec_para[VSTEP_PARA_MAX_GROUP];
 	struct mca_quick_charge_batt_para_info batt_para[FG_IC_MAX];
 	struct mca_quick_charge_batt_para_info base_flip_para[FG_SITE_MAX];
 	struct mca_quick_charge_vfc_para vfc_para;
