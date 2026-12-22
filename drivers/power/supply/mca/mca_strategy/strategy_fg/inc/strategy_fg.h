@@ -118,6 +118,12 @@ struct strategy_fg_cfg {
 	struct strategy_fg_soc_decimal soc_decimal[SOC_DECIMAL_MAX_LEVEL];
 	struct lossless_rechg_cfg rechg_cfg;
 	int support_lossless_rechg;
+	int lossless_rechg_nor;
+	int support_extreme_cold;
+	int support_pnc;
+	int vterm_delta;
+	int force_vterm_delta;
+	int normal_force_full_hys;
 	int extreme_cold_para_size;
 	struct fg_extreme_cold_para extreme_cold_para[FG_EXTREME_COLD_MAX_GROUP];
 	int support_base_flip;
@@ -303,6 +309,8 @@ struct strategy_fg {
 	bool co_ctrl_support;
 	bool co_ctrl_active;
 	int cold_zone;
+	int extreme_cold_comp;
+	bool support_normal_force_full;
 	bool support_battery_date;
 	bool temp_offset_force;
 	int temp_offset_flag_val;

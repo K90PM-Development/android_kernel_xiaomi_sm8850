@@ -82,6 +82,7 @@ static int fg_get_seal(struct bq_fg_chip *bq, int *value);
 static int fg_update_record_voltage_level(struct bq_fg_chip *bq);
 static inline unsigned long fg_convert_u8_to_u16(unsigned char lsb, unsigned char hsb);
 static int fg_read_max_cell_volt(struct bq_fg_chip *bq, int *max_volt);
+static int fg_get_cutoff_voltage(struct bq_fg_chip *bq, int *volt);
 
 #if 0
 /* fg read write block can not too much type,read block may fail,
@@ -581,6 +582,26 @@ static int fg_read_i2c_block_data(struct bq_fg_chip *info, u8 reg, unsigned shor
 }
 
 #define FG_BATT_INFO_LEN 16
+static void fg_compensate_soh(struct bq_fg_chip *bq, u16 *soh)
+{
+	int cutoff_v = 0;
+	int delta_v, i;
+
+	if (!bq->base_termv || bq->delta_soh_comp_size <= 0)
+		return;
+
+	if (fg_get_cutoff_voltage(bq, &cutoff_v) < 0)
+		cutoff_v = 0;
+
+	delta_v = cutoff_v - bq->base_termv;
+	for (i = bq->delta_soh_comp_size - 1; i >= 0; i--) {
+		if (delta_v > bq->delta_soh_comp[i].delta_v) {
+			*soh = min_t(u16, *soh + bq->delta_soh_comp[i].delta_soh, 100);
+			break;
+		}
+	}
+}
+
 static int fg_get_batt_info(struct bq_fg_chip *fg, void *pdata)
 {
 	int ret;
@@ -659,7 +680,12 @@ static int fg_get_batt_info(struct bq_fg_chip *fg, void *pdata)
 	data->rsoc = BYTES_TO_U16(buf + offset);
 
 	offset = bq27z561_regs[BQ_FG_REG_SOH] - reg;
-	data->soh = BYTES_TO_U16(buf + offset);
+	{
+		u16 raw_soh = BYTES_TO_U16(buf + offset);
+
+		fg_compensate_soh(fg, &raw_soh);
+		data->soh = raw_soh;
+	}
 
 	mca_log_debug("curr: %d, volt: %d, temp: %d, rsoc: %d, rm: %d, fcc: %d, cycle_count: %d, soh: %d\n",
 		data->curr, data->volt, data->temp, data->rsoc,
@@ -1087,6 +1113,7 @@ static int fg_convert_bytes_to_fcc(struct bq_fg_chip *fg, u8 *bytes)
 	u16 value = BYTES_TO_U16(bytes);
 	int fcc = value * 1000;
 
+	fg->fcc_default = false;
 	if (value > FG_RM_FCC_HIGH_TH) {
 		mca_log_err("fcc out of range: %d\n", value);
 		fcc = fg->batt_fcc;
@@ -1094,8 +1121,10 @@ static int fg_convert_bytes_to_fcc(struct bq_fg_chip *fg, u8 *bytes)
 
 	if (!value && fg->batt_fcc > 0)
 		fcc = fg->batt_fcc;
-	else if (!value && !fg->batt_fcc)
+	else if (!value && !fg->batt_fcc) {
+		fg->fcc_default = true;
 		fcc = FG_RM_FCC_DEFAULT_TH * 1000;
+	}
 
 	if(fg->fg_vendor == MPC7021) {
 		fcc *= 2;
@@ -2200,6 +2229,7 @@ static int fg_read_soh(struct bq_fg_chip *bq, int *soh)
 		return ret;
 	}
 
+	fg_compensate_soh(bq, &tmp);
 	*soh = tmp;
 	return 0;
 }
@@ -2300,6 +2330,90 @@ static int fg_read_manufacturing_date(struct bq_fg_chip *bq, u8 *buf)
 
 	for (i = 0; i < len; i++)
 		buf[i] = manufacturing_date[i];
+
+	return 0;
+}
+
+static int fg_read_manufacturing_date_new(struct bq_fg_chip *bq, u8 *buf)
+{
+	static const char year_tbl[] = "FGHJKLMNPRSTVWXY";
+	static const char day_tbl[] = "ABCDEFGHJKLMNPRSTVWXY";
+	unsigned char t_buf[64] = { 0 };
+	u8 raw_year, raw_month, raw_day;
+	const char *p;
+	int y_off, year, day, ret;
+
+	if (!buf)
+		return -EINVAL;
+
+	ret = fg_mac_read_block(bq, FG_MAC_CMD_BATT_SN, t_buf, 32);
+	if (ret < 0) {
+		mca_log_info("failed to get BATT_SN\n");
+		return ret;
+	}
+
+	raw_year = t_buf[6];
+	if (raw_year >= 'A' && raw_year <= 'Z') {
+		p = memchr(year_tbl, raw_year, sizeof(year_tbl) - 1);
+		if (p)
+			y_off = (int)(p - year_tbl);
+		else if ((raw_year - 'A') < 5)
+			y_off = raw_year - 'A' + 25;
+		else
+			y_off = 0;
+	} else if (raw_year >= '1' && raw_year <= '9') {
+		y_off = raw_year - '1' + 16;
+	} else {
+		y_off = 0;
+	}
+
+	year = 2025 + y_off;
+	buf[0] = '0' + (year / 1000) % 10;
+	buf[1] = '0' + (year / 100) % 10;
+	buf[2] = '0' + (year / 10) % 10;
+	buf[3] = '0' + year % 10;
+
+	raw_month = t_buf[7];
+	if (raw_month >= '1' && raw_month <= '9') {
+		buf[4] = '0';
+		buf[5] = raw_month;
+	} else if (raw_month >= 'A' && raw_month <= 'C') {
+		buf[4] = '1';
+		buf[5] = raw_month - 'A' + '0';
+	} else {
+		mca_log_info("invalid data BATT_SN raw_month\n");
+		buf[4] = '0';
+		buf[5] = '1';
+	}
+
+	raw_day = t_buf[8];
+	if (raw_day >= 'A' && raw_day <= 'Z') {
+		p = memchr(day_tbl, raw_day, sizeof(day_tbl) - 1);
+		if (p) {
+			day = 10 + (int)(p - day_tbl);
+			buf[6] = '0' + day / 10;
+			buf[7] = '0' + day % 10;
+		} else {
+			mca_log_info("invalid data BATT_SN raw_day\n");
+			buf[6] = '0';
+			buf[7] = '1';
+		}
+	} else if (raw_day >= '1' && raw_day <= '9') {
+		buf[6] = '0';
+		buf[7] = raw_day;
+	} else if (raw_day == '0') {
+		buf[6] = '3';
+		buf[7] = '1';
+	} else {
+		mca_log_info("invalid data BATT_SN raw_day\n");
+		buf[6] = '0';
+		buf[7] = '1';
+	}
+
+	mca_log_err("manufacturing_date=%c%c%c%c%c%c%c%c, raw_year=0x%02x, raw_month=0x%02x, raw_day=0x%02x\n",
+		    buf[0], buf[1], buf[2], buf[3],
+		    buf[4], buf[5], buf[6], buf[7],
+		    raw_year, raw_month, raw_day);
 
 	return 0;
 }
@@ -2478,6 +2592,9 @@ static int fg_get_one_first_usage_date(void *data, u8 *buf)
 static int fg_get_one_manufacturing_date(void *data, u8 *buf)
 {
 	struct bq_fg_chip *bq = (struct bq_fg_chip *)data;
+
+	if (bq->support_batt_sn_v2026)
+		return fg_read_manufacturing_date_new(bq, buf);
 
 	return fg_read_manufacturing_date(bq, buf);
 }
@@ -3431,10 +3548,12 @@ static int fg_set_cutoff_voltage(struct bq_fg_chip *bq, int value)
 static int fg_get_cutoff_voltage(struct bq_fg_chip *bq, int *volt)
 {
 	u8 data[2] = {0};
+	u16 cmd = (bq->fg_vendor == MPC7012) ? FG_MAC_CMD_MPC_CUTOFF_VOLTAGE :
+					       FG_MAC_CMD_CUTOFF_VOLTAGE;
 	int ret;
 	int value = 3000;
 
-	ret = fg_mac_read_block(bq, FG_MAC_CMD_CUTOFF_VOLTAGE, data, 2);
+	ret = fg_mac_read_block(bq, cmd, data, 2);
 	if (ret < 0) {
 		mca_log_err("could not read cutoff_voltage = %d\n", ret);
 		return ret;
@@ -4100,7 +4219,18 @@ static int fg_get_one_soa_alert_level(void *data, int *level)
 	return fg_get_soa_alert_level(info, level);
 }
 
-static  int fg_get_one_raw_soc(void *data, int *raw_soc)
+static int fg_get_one_fcc_default(void *data, bool *val)
+{
+	struct bq_fg_chip *info = (struct bq_fg_chip *)data;
+
+	if (!info || !val)
+		return -EINVAL;
+
+	*val = info->fcc_default;
+	return 0;
+}
+
+static int fg_get_one_raw_soc(void *data, int *raw_soc)
 {
 	struct bq_fg_chip *info = (struct bq_fg_chip *)data;
 
@@ -4267,6 +4397,46 @@ static int bq_parse_dt(struct bq_fg_chip *bq)
 
 	bq->support_version_compatible =
 		of_property_read_bool(node, "support-version-compatible");
+	bq->support_batt_manager_4p0 =
+		of_property_read_bool(node, "support_batt_manager_4p0");
+	bq->support_batt_sn_v2026 =
+		of_property_read_bool(node, "support-batt-sn-v2026");
+	{
+		const struct mca_hwid *hwid = mca_get_hwid_info();
+		int base_termv = 0, base_termv_gl = 0;
+		const char *soh_comp_prop = "delta_soh_compesation";
+		u32 tmp_comp[DELTA_SOH_COMP_MAX_GROUP * 2] = { 0 };
+		int comp_len, i;
+
+		mca_parse_dts_u32(node, "base_termv", &base_termv, 0);
+		mca_parse_dts_u32(node, "base_termv_gl", &base_termv_gl, 0);
+		if (hwid && hwid->country_version != CountryCN) {
+			bq->base_termv = base_termv_gl;
+			soh_comp_prop = "delta_soh_compesation_gl";
+		} else {
+			bq->base_termv = base_termv;
+		}
+		if (bq->base_termv) {
+			comp_len = mca_parse_dts_u32_count(node, soh_comp_prop,
+							   DELTA_SOH_COMP_MAX_GROUP, 2);
+			if (comp_len > 0 && !(comp_len % 2)) {
+				ret = mca_parse_dts_u32_array(node, soh_comp_prop,
+							      tmp_comp, comp_len);
+				if (!ret) {
+					bq->delta_soh_comp_size = comp_len / 2;
+					for (i = 0; i < bq->delta_soh_comp_size; i++) {
+						bq->delta_soh_comp[i].delta_v =
+							tmp_comp[i * 2];
+						bq->delta_soh_comp[i].delta_soh =
+							tmp_comp[i * 2 + 1];
+					}
+				}
+			}
+			mca_log_info("base_termv=%d, prop=%s, size=%d\n",
+				     bq->base_termv, soh_comp_prop,
+				     bq->delta_soh_comp_size);
+		}
+	}
 	mca_parse_dts_u32(node, "support_nvt1000_ota",
 			  &bq->support_nvt1000_ota, 0);
 
@@ -4329,9 +4499,21 @@ static unsigned long fg_get_calc_rvalue(struct bq_fg_chip *bq)
 	unsigned long CCcc, FFff, IIii, JJjj, MMmm, NNnn, OOoo;
 	unsigned char data[32] = { 0 };
 	unsigned long rvalue;
+	u16 cmd = (bq->fg_vendor == MPC7012) ? FG_MAC_CMD_MPC_CALC_RVALUE :
+					       FG_MAC_CMD_CALC_RVALUE;
 
-	if (fg_mac_read_block(bq, FG_MAC_CMD_CALC_RVALUE, data, 32) < 0)
+	if (fg_mac_read_block(bq, cmd, data, 32) < 0)
 		return 0;
+
+	if (bq->fg_vendor == MPC7012 && bq->support_batt_manager_4p0) {
+		k1 = 45;
+		k2 = 53;
+		k3 = 65;
+		k4 = 48;
+		k5 = 148;
+		k6 = 91;
+		k7 = 62;
+	}
 
 	CCcc = fg_convert_u8_to_u16(data[4], data[5]);
 	FFff = fg_convert_u8_to_u16(data[10], data[11]);
@@ -5642,8 +5824,13 @@ static ssize_t fg_sysfs_show(struct device *dev,
 		count = scnprintf(buf, PAGE_SIZE, "%s\n", data);
 		break;
 	case FG_IC_PROP_MANUFACTURING_DATE:
-		if (fg_read_manufacturing_date(info, data))
-			return -1;
+		if (info->support_batt_sn_v2026) {
+			if (fg_read_manufacturing_date_new(info, data))
+				return -1;
+		} else {
+			if (fg_read_manufacturing_date(info, data))
+				return -1;
+		}
 		count = scnprintf(buf, PAGE_SIZE, "%s\n", data);
 		break;
 	case FG_IC_PROP_FIRST_USAGE_DATE:
@@ -6168,6 +6355,7 @@ static struct fuelguage_ic_ops g_bq_fg_ops = {
 	.fg_ic_get_first_usage_date = fg_get_one_first_usage_date,
 	.fg_ic_get_manufacturing_date = fg_get_one_manufacturing_date,
 	.fg_ic_set_first_usage_date = fg_set_one_first_usage_date,
+	.fg_ic_get_fcc_default = fg_get_one_fcc_default,
 };
 
 static int bq27z561_dump_log_head(void *data, char *buf, int size)

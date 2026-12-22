@@ -243,6 +243,7 @@ enum bq_fg_mac_cmd {
 	FG_MAC_CMD_DEVICE_NAME	= 0x004A,
 	FG_MAC_CMD_CHEM_NAME	= 0x004B,
 	FG_MAC_CMD_MANU_NAME	= 0x004C,
+	FG_MAC_CMD_MPC_CUTOFF_VOLTAGE	= 0x004F,
 	FG_MAC_CMD_CUTOFF_VOLTAGE	= 0x0050,
 	FG_MCA_CMD_SEAL_STATE	= 0x0054,
 	FG_MAC_CMD_CHARGING_STATUS = 0x0055,
@@ -274,6 +275,7 @@ enum bq_fg_mac_cmd {
 	FG_MAC_CMD_CALIBRATION_INFO_2 = 0x00D2,
 	FG_MAC_CMD_CALIBRATION_INFO_3 = 0x00D3,
 	FG_MAC_CMD_CALIBRATION_INFO_4 = 0x00D4,
+	FG_MAC_CMD_MPC_CALC_RVALUE = 0x1030,
 	FG_MAC_CMD_MIN_VOLTAGE	= 0x1031,
 	FG_MAC_CMD_DCR_SLOPE	= 0x10A0,
 	FG_MAC_CMD_CSD		= 0x10A2,
@@ -384,6 +386,12 @@ enum fg_vendor {
 	VENDOR_INVALID,
 };
 
+#define DELTA_SOH_COMP_MAX_GROUP 16
+struct delta_soh_comp_para {
+	int delta_v;
+	int delta_soh;
+};
+
 #define VOLTAGE_COL_MAX 6
 #define VOLTAGE_ROW_MAX 1
 struct bq_fg_chip {
@@ -434,9 +442,15 @@ struct bq_fg_chip {
 	bool batt_td_1;	/* full depleted */
 	bool support_voltage_record_level;
 	bool support_version_compatible;
+	bool support_batt_manager_4p0;
+	bool support_batt_sn_v2026;
 	bool support_co_by_gpio;
 	int co_gpio;
 	int support_nvt1000_ota;
+	int base_termv;
+	int delta_soh_comp_size;
+	struct delta_soh_comp_para delta_soh_comp[DELTA_SOH_COMP_MAX_GROUP];
+	bool fcc_default;
 	u8 version_number;
 	u8 start_byte_address;
 	u8 byte_length;

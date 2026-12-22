@@ -195,6 +195,7 @@ struct fuelguage_ic_ops {
 	int (*fg_ic_set_reboot_vol_thr)(void *data, int thr);
 	int (*fg_ic_get_fast_mode_times)(void *data, int *times);
 	int (*fg_ic_set_fast_mode_times)(void *data, int times);
+	int (*fg_ic_get_fcc_default)(void *data, bool *val);
 };
 int platform_fg_ic_ops_register(unsigned int ic_role, void *data,
 				struct fuelguage_ic_ops *platform_fg_ops);
@@ -276,4 +277,5 @@ int platform_fg_ops_get_fg_vendor(unsigned int ic_role, int *vendor);
 int platform_fg_ops_set_reboot_vol_thr(unsigned int ic_role, int thr);
 int platform_fg_ops_get_fast_mode_times(unsigned int ic_role, int *times);
 int platform_fg_ops_set_fast_mode_times(unsigned int ic_role, int times);
+int platform_fg_ops_get_fcc_default(unsigned int ic_role, bool *val);
 #endif /* _MCA_PLATFORM_PLATFORM_FG_IC_OPS_H_ */

@@ -468,7 +468,7 @@ int platform_fg_ops_get_count_level2(unsigned int ic_role, int *count)
 {
 	struct fuelguage_info *temp_info = platform_get_fg_ic_ops(ic_role);
 
-	if (platform_fg_ops_invalid(temp_info, fg_ic_get_count_level1))
+	if (platform_fg_ops_invalid(temp_info, fg_ic_get_count_level2))
 		return -EOPNOTSUPP;
 
 	return temp_info->ops->fg_ic_get_count_level2(temp_info->data, count);
@@ -891,6 +891,17 @@ int platform_fg_ops_set_fast_mode_times(unsigned int ic_role, int times)
 	return temp_info->ops->fg_ic_set_fast_mode_times(temp_info->data, times);
 }
 EXPORT_SYMBOL(platform_fg_ops_set_fast_mode_times);
+
+int platform_fg_ops_get_fcc_default(unsigned int ic_role, bool *val)
+{
+	struct fuelguage_info *temp_info = platform_get_fg_ic_ops(ic_role);
+
+	if (platform_fg_ops_invalid(temp_info, fg_ic_get_fcc_default))
+		return -EOPNOTSUPP;
+
+	return temp_info->ops->fg_ic_get_fcc_default(temp_info->data, val);
+}
+EXPORT_SYMBOL(platform_fg_ops_get_fcc_default);
 
 static struct platform_driver platform_fg_ops_driver = {
 	.driver	= {

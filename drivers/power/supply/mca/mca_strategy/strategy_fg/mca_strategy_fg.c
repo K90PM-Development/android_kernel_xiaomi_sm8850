@@ -100,6 +100,8 @@
 #define STRATEGY_FG_DEFAULT_VTERM 4400
 #define STRATEGY_FG_DEFAULT_HIGH_TEMP_VTERM 4400
 #define STRATEGY_FG_DEFAULT_ITERM 250
+#define STRATEGY_FG_DEFAULT_VTERM_DELTA 30
+#define STRATEGY_FG_DEFAULT_FORCE_VTERM_DELTA 30
 #define STRATEGY_FG_ERROR_FAKE_SOC 15
 #define STRATEGY_FG_ERROR_FAKE_TEMP 250
 #define STRATEGY_FG_ERROR_FAKE_CURR -500000
@@ -784,26 +786,42 @@ static int
 strategy_fg_check_extreme_cold_temp_compensation(struct strategy_fg *fg,
 						 int real_temp)
 {
-	int temp = real_temp;
+	int i;
 
-	if (mca_smartchg_is_extreme_cold_enabled()) {
-		for (int i = 0; i < fg->cfg.extreme_cold_para_size; i++) {
-			if (fg->batt_cyclecount < fg->cfg.extreme_cold_para[i]
-							  .cycle_count_max &&
+	if (!mca_smartchg_is_extreme_cold_enabled()) {
+		fg->extreme_cold_comp = 0;
+		return real_temp;
+	}
+
+	if (fg->cfg.support_extreme_cold == 1) {
+		fg->extreme_cold_comp = 0;
+		for (i = 0; i < fg->cfg.extreme_cold_para_size; i++) {
+			if (fg->batt_cyclecount < fg->cfg.extreme_cold_para[i].cycle_count_max &&
 			    real_temp < fg->cfg.extreme_cold_para[i].temp_max) {
-				mca_log_err(
-					"cc: %d, real_temp: %d, compensation: %d\n",
-					fg->batt_cyclecount, real_temp,
-					fg->cfg.extreme_cold_para[i]
-						.compensation);
-				temp = real_temp -
-				       fg->cfg.extreme_cold_para[i].compensation;
+				mca_log_err("cc: %d, real_temp: %d, compensation: %d\n",
+					    fg->batt_cyclecount, real_temp,
+					    fg->cfg.extreme_cold_para[i].compensation);
+				fg->extreme_cold_comp =
+					fg->cfg.extreme_cold_para[i].compensation;
 				break;
+			}
+		}
+	} else if (fg->cfg.support_extreme_cold == 2) {
+		if (!fg->extreme_cold_comp) {
+			for (i = 0; i < fg->cfg.extreme_cold_para_size; i++) {
+				if (real_temp < fg->cfg.extreme_cold_para[i].temp_max) {
+					mca_log_err("extreme_cold v2 real_temp: %d, compensation: %d\n",
+						    real_temp,
+						    fg->cfg.extreme_cold_para[i].compensation);
+					fg->extreme_cold_comp =
+						fg->cfg.extreme_cold_para[i].compensation;
+					break;
+				}
 			}
 		}
 	}
 
-	return temp;
+	return real_temp - fg->extreme_cold_comp;
 }
 
 static int strategy_fg_get_parallel_temp(struct strategy_fg *fg)
@@ -1365,7 +1383,7 @@ static int mca_strategy_check_sigle_termination(struct strategy_fg *fg)
 		vterm = mca_get_effective_result(fg->vterm_voter);
 	}
 	soft_iterm = iterm >= 1000 ? (iterm * 110 / 100) : (iterm * 120 / 100);
-	soft_vterm = iterm >= 1000 ? (vterm - 5) : (vterm - 3);
+	soft_vterm = vterm - fg->cfg.vterm_delta;
 
 	if (!fg->power_present ||
 	    quick_charge_status == MCA_QUICK_CHG_STS_CHARGING ||
@@ -1756,6 +1774,16 @@ static void mca_strategy_single_force_fw_report_full(struct strategy_fg *fg)
 	int quick_charge_status = MCA_QUICK_CHG_STS_NO_CHARGING;
 	int online;
 
+	if (!fg->power_present || fg->charging_done ||
+	    (!fg->fast_charge && !fg->support_normal_force_full)) {
+		force_full_count = 0;
+		fg->start_force_full = false;
+		return;
+	}
+
+	if (fg->start_force_full)
+		return;
+
 	mca_strategy_func_get_status(STRATEGY_FUNC_TYPE_BASIC_WIRELESS,
 				     STRATEGY_STATUS_TYPE_ONLINE, &online);
 	if (online) {
@@ -1774,10 +1802,18 @@ static void mca_strategy_single_force_fw_report_full(struct strategy_fg *fg)
 	}
 
 	if (!fg->cfg.terminated_by_cp) {
-		if (quick_charge_status == MCA_QUICK_CHG_STS_CHARGING)
-			return;
-		force_iterm = iterm * 119 / 100;
-		force_vterm = vterm - 15;
+		if (quick_charge_status == MCA_QUICK_CHG_STS_CHARGING) {
+			if (!fg->fast_charge)
+				return;
+			force_vterm = vterm - 15;
+			force_iterm = iterm + 500;
+		} else {
+			force_vterm = vterm - fg->cfg.force_vterm_delta;
+			if (fg->fast_charge)
+				force_iterm = iterm * 115 / 100;
+			else
+				force_iterm = iterm + fg->cfg.normal_force_full_hys;
+		}
 	} else {
 		force_vterm = vterm - 15;
 		if (quick_charge_status != MCA_QUICK_CHG_STS_CHARGING ||
@@ -1802,27 +1838,20 @@ static void mca_strategy_single_force_fw_report_full(struct strategy_fg *fg)
 		fg->cfg.terminated_by_cp, force_iterm, force_vterm,
 		fg->start_force_full);
 
-	if (fg->power_present && fg->fast_charge && !fg->charging_done) {
-		if (-fg->batt_current / 1000 < force_iterm &&
-		    fg->batt_voltage > force_vterm && !fg->start_force_full) {
-			force_full_count++;
-			mca_log_info("force_full_count = %d", force_full_count);
-			if (force_full_count >= 6) {
-				platform_fg_ops_set_force_report_full(
-					FG_IC_MASTER);
-				force_full_count = 0;
-				fg->start_force_full = true;
-				mca_log_info("force fw report full");
-				schedule_delayed_work(
-					&fg->force_report_full_work,
-					msecs_to_jiffies(8000));
-			}
-		} else {
+	if (-fg->batt_current / 1000 < force_iterm &&
+	    fg->batt_voltage >= force_vterm) {
+		force_full_count++;
+		mca_log_info("force_full_count = %d", force_full_count);
+		if (force_full_count >= 4) {
+			platform_fg_ops_set_force_report_full(FG_IC_MASTER);
 			force_full_count = 0;
+			fg->start_force_full = true;
+			mca_log_info("force fw report full");
+			schedule_delayed_work(&fg->force_report_full_work,
+					      msecs_to_jiffies(8000));
 		}
 	} else {
 		force_full_count = 0;
-		fg->start_force_full = false;
 	}
 }
 
@@ -2272,7 +2301,7 @@ static int mca_strategy_check_lossless_recharge(struct strategy_fg *fg)
 	(void)strategy_class_fg_ops_get_temperature(&batt_temp);
 	batt_temp /= 10;
 
-	if (fg->charging_done && fg->fast_charge &&
+	if (fg->charging_done && (fg->cfg.lossless_rechg_nor || fg->fast_charge) &&
 	    batt_temp >= fg->cfg.rechg_cfg.temp_low &&
 	    batt_temp <= fg->cfg.rechg_cfg.temp_high &&
 	    time_diff >= fg->cfg.rechg_cfg.rest_time) {
@@ -2342,13 +2371,13 @@ static int mca_strategy_update_fg_info(struct strategy_fg *fg)
 	fg->batt_current = fg->batt_info.curr;
 	fg->batt_voltage = fg->batt_info.volt;
 	fg->batt_vcell_max = fg->batt_info.vcell_max;
+	fg->batt_cyclecount = fg->batt_info.cycle_count;
 	fg->batt_temperature = strategy_fg_check_extreme_cold_temp_compensation(
 		fg, fg->batt_info.temp);
 	strategy_fg_update_original_temp(fg);
 	fg->batt_rsoc = fg->batt_info.rsoc;
 	fg->batt_rm = fg->batt_info.rm;
 	fg->batt_fcc = fg->batt_info.fcc;
-	fg->batt_cyclecount = fg->batt_info.cycle_count;
 	fg->batt_soh = fg->batt_info.soh;
 	fg->batt_raw_soc =
 		((fg->batt_rm / 1000) * 10000) / (fg->batt_fcc / 1000);
@@ -2914,10 +2943,10 @@ static int strategy_fg_ops_get_thermal_temp(void *data, int *temp)
 
 	if (!fg || !fg->fg_init_flag)
 		*temp = STRATEGY_FG_ERROR_FAKE_TEMP;
-	else if (fg->thermal_temp_select == 0)
-		*temp = fg->batt_temperature;
-	else
+	else if (fg->cfg.support_pnc || fg->thermal_temp_select)
 		*temp = fg->original_temp;
+	else
+		*temp = fg->batt_temperature;
 
 	return 0;
 }
@@ -3064,6 +3093,8 @@ int strategy_lossless_rechg_parse_dt(struct strategy_fg *fg)
 		mca_log_err("parse support-lossless-rechg failed %d\n", ret);
 		return ret;
 	}
+	mca_parse_dts_u32(node, "lossless-rechg-nor",
+			  &(fg->cfg.lossless_rechg_nor), 1);
 	if (fg->cfg.support_lossless_rechg) {
 		ret = mca_parse_dts_u32_array(node, "lossless_rechg_cfg", idata,
 					      3);
@@ -3327,6 +3358,19 @@ static int strategy_fg_parse_dt(struct strategy_fg *fg)
 	mca_parse_dts_u32(node, "support_nvt1000_ota",
 			  &(fg->cfg.support_nvt1000_ota), 0);
 	fg->cfg.support_qbg = !!of_find_property(node, "support-qbg", NULL);
+	mca_parse_dts_u32(node, "support_extreme_cold",
+			  &(fg->cfg.support_extreme_cold), 0);
+	fg->cfg.support_pnc = of_property_read_bool(node, "support-pnc");
+	mca_parse_dts_u32(node, "vterm_delta", &(fg->cfg.vterm_delta),
+			  STRATEGY_FG_DEFAULT_VTERM_DELTA);
+	mca_parse_dts_u32(node, "force_vterm_delta",
+			  &(fg->cfg.force_vterm_delta),
+			  STRATEGY_FG_DEFAULT_FORCE_VTERM_DELTA);
+	fg->support_normal_force_full =
+		of_property_read_bool(node, "support_normal_force_full");
+	if (fg->support_normal_force_full)
+		mca_parse_dts_u32(node, "normal_force_full_hys",
+				  &(fg->cfg.normal_force_full_hys), 0);
 	if (ret) {
 		mca_log_err("strategy fg parse dt failed, ret=%d\n", ret);
 	}
