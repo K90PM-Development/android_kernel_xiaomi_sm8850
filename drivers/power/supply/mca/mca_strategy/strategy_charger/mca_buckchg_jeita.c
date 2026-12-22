@@ -400,12 +400,13 @@ static void mca_buckchg_jeita_update(struct mca_buckchg_jeita_dev *info)
 	int i, ret;
 	struct mca_buckchg_jeita_data *jeita_data, *cur_jeita_data;
 	int fastcharge_mode = 0;
-	int vterm = 0, chg_curr = 0;
+	int vterm = 0, iterm = 0, chg_curr = 0;
 	int hys_affect = 0;
 	int data_change = 0;
 	int vbat = 0;
 	static int last_fastcharge_mode;
 	static int last_chg_curr;
+	static unsigned int last_adp_type;
 	int vbat_index = -1;
 
 	if (!info->jeita_para.jeita_data || !info->voter_ok) {
@@ -543,6 +544,24 @@ static void mca_buckchg_jeita_update(struct mca_buckchg_jeita_dev *info)
 	}
 
 	vterm = jeita_data->vterm;
+	iterm = jeita_data->iterm;
+
+	if (info->support_weak_chg_vterm) {
+		unsigned int adp_type = XM_CHARGER_TYPE_UNKNOW;
+
+		protocol_class_get_adapter_type(ADAPTER_PROTOCOL_BC12,
+						&adp_type);
+		if (adp_type != last_adp_type) {
+			data_change = 1;
+			last_adp_type = adp_type;
+		}
+		if (adp_type >= XM_CHARGER_TYPE_SDP &&
+		    adp_type <= XM_CHARGER_TYPE_FLOAT &&
+		    jeita_data->iterm > info->weak_chg_iterm) {
+			iterm = info->weak_chg_iterm;
+			vterm = jeita_data->vterm - info->weak_chg_delta_vterm;
+		}
+	}
 
 	if (vterm > ABNORMAL_BATT_FV_MAX) {
 		vterm -= info->smartchg_data.delta_fv;
@@ -552,7 +571,7 @@ static void mca_buckchg_jeita_update(struct mca_buckchg_jeita_dev *info)
 			info->vterm = vterm;
 		}
 	} else {
-		if (vbat >= vterm - info->jeita_hot_termination_hyst)
+		if (vbat >= vterm - info->vterm_buffer)
 			mca_vote(info->en_voter, "jeita-hot", true, 0);
 		else if (vbat < vterm - JEITA_HOT_RECHARGE_VBAT_HYS)
 			mca_vote(info->en_voter, "jeita-hot", true, 1);
@@ -565,11 +584,11 @@ static void mca_buckchg_jeita_update(struct mca_buckchg_jeita_dev *info)
 		chg_curr = info->proc_data.max_chg_curr;
 
 	mca_log_info(
-		"cur index %d/%d last_chg_curr %d chg_curr %d/%d fastcharge %d jeita_vterm %d jeita_iterm %d vterm %d delta_fv %d hys_affect %d\n",
+		"cur index %d/%d last_chg_curr %d chg_curr %d/%d fastcharge %d jeita_vterm %d jeita_iterm %d vterm %d delta_fv %d hys_affect %d, vterm_buffer %d\n",
 		i, info->proc_data.cur_jeita_index, last_chg_curr,
 		info->proc_data.max_chg_curr, chg_curr, fastcharge_mode,
-		jeita_data->vterm, jeita_data->iterm, vterm,
-		info->smartchg_data.delta_fv, hys_affect);
+		jeita_data->vterm, iterm, vterm,
+		info->smartchg_data.delta_fv, hys_affect, info->vterm_buffer);
 
 	last_fastcharge_mode = fastcharge_mode;
 	if (chg_curr)
@@ -583,8 +602,7 @@ static void mca_buckchg_jeita_update(struct mca_buckchg_jeita_dev *info)
 		mca_vote(info->fcc_voter, "jeita", true, chg_curr);
 		mca_vote(info->vterm_voter, "jeita", true, vterm);
 		if (!info->support_base_flip && !info->base_flip_same)
-			mca_vote(info->iterm_voter, "jeita", true,
-				 jeita_data->iterm);
+			mca_vote(info->iterm_voter, "jeita", true, iterm);
 	}
 
 	if (!fastcharge_mode && info->base_flip_same) {
@@ -929,6 +947,10 @@ static int mca_buckchg_jeita_parse_dt(struct mca_buckchg_jeita_dev *info)
 			  MCA_BUCKCHG_JEITA_VBAT_LOW_HYST);
 	mca_parse_dts_u32(node, "jeita_hot_termination_hyst",
 			  &(info->jeita_hot_termination_hyst), 0);
+	if (mca_parse_dts_u32(node, "vterm_buffer", &(info->vterm_buffer),
+			      MCA_BUCKCHG_JEITA_VTERM_BUFFER_DEFAULT) &&
+	    of_property_read_bool(node, "jeita_hot_termination_hyst"))
+		info->vterm_buffer = info->jeita_hot_termination_hyst;
 	info->has_gbl_batt_para =
 		of_property_read_bool(node, "has-global-batt-para");
 	if (hwid && info->has_gbl_batt_para &&
@@ -938,6 +960,25 @@ static int mca_buckchg_jeita_parse_dt(struct mca_buckchg_jeita_dev *info)
 	if (!node) {
 		mca_log_err("node in null\n");
 		return -1;
+	}
+
+	mca_parse_dts_u32(node, "support_weak_chg_vterm",
+			  &(info->support_weak_chg_vterm), 0);
+	if (info->support_weak_chg_vterm) {
+		u32 cfg[2] = { 0 };
+
+		if (mca_parse_dts_u32_array(node, "weak_chg_vterm_cfg", cfg,
+					    2) < 0) {
+			mca_log_err("parse weak_chg_vterm_cfg failed\n");
+			info->support_weak_chg_vterm = 0;
+		} else {
+			info->weak_chg_delta_vterm = cfg[0];
+			info->weak_chg_iterm = cfg[1];
+			mca_log_info(
+				"weak_chg_vterm: delta_vterm=%d, iterm=%d\n",
+				info->weak_chg_delta_vterm,
+				info->weak_chg_iterm);
+		}
 	}
 
 	info->has_tmp_batt_para =

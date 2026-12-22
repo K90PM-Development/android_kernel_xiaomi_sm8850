@@ -26,6 +26,7 @@
 
 #define MCA_BUCKCHG_JEITA_VBAT_HIGH_HYST 50
 #define MCA_BUCKCHG_JEITA_VBAT_LOW_HYST 50
+#define MCA_BUCKCHG_JEITA_VTERM_BUFFER_DEFAULT 20
 
 #define JEITA_VOLT_DATA_MAX_GROUP 4
 enum jeita_volt_para_ele {
@@ -117,6 +118,10 @@ struct mca_buckchg_jeita_dev {
 	struct mca_buck_jeita_smartchg_data smartchg_data;
 	bool baacfg_update;
 	int vterm;
+	int vterm_buffer;
+	int support_weak_chg_vterm;
+	int weak_chg_delta_vterm;
+	int weak_chg_iterm;
 	int jeita_hot_termination_hyst;
 	int cold_zone;
 };
