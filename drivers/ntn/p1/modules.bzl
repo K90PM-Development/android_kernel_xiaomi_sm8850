@@ -12,3 +12,16 @@ def register_modules(registry):
             # do not sort
         ],
     )
+
+    registry.register(
+        name = "drivers/ntn/p1/hl7603-regulator",
+        out = "hl7603-regulator.ko",
+        config = "CONFIG_HL7603_REGULATOR",
+        srcs = [
+            # do not sort
+            "drivers/ntn/p1/hl7603-regulator.c",
+        ],
+        deps = [
+            # do not sort
+        ],
+    )

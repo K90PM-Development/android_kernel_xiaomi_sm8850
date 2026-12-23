@@ -11,4 +11,10 @@ menu "NTN device driver"
             help
             This adds support for et5907mv regulator.
 
+        config HL7603_REGULATOR
+            tristate "HL7603 regulator driver"
+            default n
+            help
+            This adds support for hl7603 regulator.
+
 endmenu
