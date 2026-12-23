@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# P1 NTN driver configuration
+#
+
+menu "NTN device driver"
+
+        config ET5907MV_REGULATOR
+            tristate "et5907mv regulator driver"
+            default n
+            help
+            This adds support for et5907mv regulator.
+
+endmenu

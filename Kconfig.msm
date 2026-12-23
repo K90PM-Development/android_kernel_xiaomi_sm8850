@@ -172,4 +172,6 @@ source "$(KCONFIG_EXT_PREFIX)drivers/firmware/cirrus/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/gpio/Kconfig"
 
+source "$(KCONFIG_EXT_PREFIX)drivers/ntn/p1/Kconfig"
+
 endmenu
