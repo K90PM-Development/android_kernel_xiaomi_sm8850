@@ -25,3 +25,18 @@ def register_modules(registry):
             # do not sort
         ],
     )
+
+    registry.register(
+        name = "drivers/ntn/p1/gpio-tiantong-dxs702",
+        out = "gpio-tiantong-dxs702.ko",
+        config = "CONFIG_GPIO_TIANTONG_DXS702",
+        srcs = [
+            # do not sort
+            "drivers/ntn/p1/gpio-tiantong-dxs702.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/ntn/p1/et5907mv-regulator",
+            "drivers/ntn/p1/hl7603-regulator",
+        ],
+    )

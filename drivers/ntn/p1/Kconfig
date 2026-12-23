@@ -17,4 +17,10 @@ menu "NTN device driver"
             help
             This adds support for hl7603 regulator.
 
+        config GPIO_TIANTONG_DXS702
+            tristate "Tiantong DXS702 Modem driver"
+            default n
+            help
+            This adds support for Tiantong DXS702 modem.
+
 endmenu
