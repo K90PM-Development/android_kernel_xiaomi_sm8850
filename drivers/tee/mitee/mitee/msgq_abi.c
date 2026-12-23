@@ -1085,9 +1085,13 @@ static int mitee_msgq_probe(struct platform_device *pdev)
 
 	shm_np = of_parse_phandle(np, "shared-buffer", 0);
 	if (!shm_np) {
-		dev_err(&pdev->dev, "no shared-buffer\n");
-		return -EINVAL;
+		shm_np = of_parse_phandle(np, "memory-region", 0);
+		if (!shm_np) {
+			dev_err(&pdev->dev, "no shared-buffer\n");
+			return -EINVAL;
+		}
 	}
+
 	rc = of_address_to_resource(shm_np, 0, &msgq_ctx.shm);
 	of_node_put(shm_np);
 	if (rc)
