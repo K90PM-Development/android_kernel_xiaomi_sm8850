@@ -702,9 +702,8 @@ static ssize_t mca_charger_thermal_sysfs_store(struct device *dev,
 		int val = 0;
 		bool wired_on, wls_on;
 
-		if (sscanf(buf, "%d\n", &val) != 1)
-			return -EINVAL;
-		if (val < 0)
+		ret = kstrtoint(buf, 10, &val);
+		if (ret || val < 0)
 			return -EINVAL;
 		if (val > 0)
 			val = clamp(val, CHARGE_TEMP_CUTOFF_MIN_C,
@@ -1116,8 +1115,8 @@ static void mca_charger_thermal_temp_cutoff_work(struct work_struct *work)
 	int step = 0;
 	int ret;
 
-	ret = platform_fg_ops_get_temp(FG_IC_MASTER, &batt_temp);
-	if (!ret && !platform_fg_ops_get_curr(FG_IC_MASTER, &ibat_ua))
+	ret = strategy_class_fg_ops_get_temperature(&batt_temp);
+	if (!ret && !strategy_class_fg_ops_get_current(&ibat_ua))
 		ibat_ma = -ibat_ua / 1000;
 
 	mutex_lock(&info->temp_cutoff_lock);

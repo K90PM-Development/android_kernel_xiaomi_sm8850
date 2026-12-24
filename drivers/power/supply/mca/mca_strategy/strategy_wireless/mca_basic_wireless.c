@@ -4689,11 +4689,15 @@ static ssize_t strategy_wireless_sysfs_store(struct device *dev,
 		    info->proc_data.fc_done)
 			strategy_wireless_phone_sts_change(info);
 		break;
-	case MCA_BASIC_CHG_WLS_CAMERA_STS:
-		if (sscanf(buf, "%d", &info->camera_sts) != 1)
+	case MCA_BASIC_CHG_WLS_CAMERA_STS: {
+		int val;
+
+		if (kstrtoint(buf, 10, &val))
 			return -EINVAL;
+		info->camera_sts = val;
 		mca_log_info("set camera status:%d", info->camera_sts);
 		break;
+	}
 	default:
 		break;
 	}

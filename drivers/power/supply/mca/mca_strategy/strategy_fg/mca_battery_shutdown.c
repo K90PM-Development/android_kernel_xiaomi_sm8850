@@ -148,7 +148,9 @@ int mca_battery_shutdown_parse_dt(void *data)
 	const char *dev_name = NULL;
 	bool is_gl_unit, has_global_shutdown_para;
 	bool use_cc_gl = false, use_dod_gl = false, notsupport_dod_gl;
+	struct device_node *gl_node = NULL;
 	int retry;
+	int ret = -1;
 
 	fg->support_vpack_low_shutdown =
 		of_property_read_bool(node, "support-vpack-low-shutdown");
@@ -156,7 +158,7 @@ int mca_battery_shutdown_parse_dt(void *data)
 		of_property_read_bool(node, "has_global_shutdown_para");
 	is_gl_unit = hwid && hwid->country_version != CountryCN;
 	if (has_global_shutdown_para && is_gl_unit) {
-		struct device_node *gl_node = of_find_node_by_name(
+		gl_node = of_find_node_by_name(
 			NULL, "strategy_fg_shutdown_para_global");
 		if (gl_node)
 			node = gl_node;
@@ -174,7 +176,8 @@ int mca_battery_shutdown_parse_dt(void *data)
 				MCA_BATTERY_SHUTDOWN_VCUTTOFF_FW);
 	if (rc) {
 		mca_log_err(" normal vcutoff parse failed ret=%d\n", rc);
-		return rc;
+		ret = rc;
+		goto out;
 	}
 
 	if (!has_global_shutdown_para) {
@@ -216,7 +219,7 @@ int mca_battery_shutdown_parse_dt(void *data)
 			MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX);
 		if (array_len < 0) {
 			mca_log_err("parse cc_vcutoff_cfg failed\n");
-			return -1;
+			goto out;
 		}
 
 		batt_health_para_info->temp_para_size =
@@ -226,7 +229,8 @@ int mca_battery_shutdown_parse_dt(void *data)
 				sizeof(*temp_info), GFP_KERNEL);
 		if (!batt_health_para_info->temp_info) {
 			mca_log_err("vcutoff_para_info->temp_para no mem\n");
-			return -ENOMEM;
+			ret = -ENOMEM;
+			goto out;
 		}
 
 		temp_info = batt_health_para_info->temp_info;
@@ -236,7 +240,7 @@ int mca_battery_shutdown_parse_dt(void *data)
 				    use_cc_gl ? "cc_vcutoff_cfg_gl" :
 					     "cc_vcutoff_cfg",
 				    i, &tmp_string))
-				return -1;
+				goto error;
 			row = i / MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX;
 			col = i % MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX;
 			switch (col) {
@@ -293,7 +297,7 @@ int mca_battery_shutdown_parse_dt(void *data)
 			MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX);
 		if (array_len < 0) {
 			mca_log_err("parse dod_vcutoff_cfg failed\n");
-			return -1;
+			goto out;
 		}
 		batt_spec_para_info->temp_para_size =
 			array_len / MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX;
@@ -302,7 +306,8 @@ int mca_battery_shutdown_parse_dt(void *data)
 				sizeof(*temp_info), GFP_KERNEL);
 		if (!batt_spec_para_info->temp_info) {
 			mca_log_err("batt_para_info->temp_para no mem\n");
-			return -ENOMEM;
+			ret = -ENOMEM;
+			goto out;
 		}
 
 		temp_info = batt_spec_para_info->temp_info;
@@ -312,7 +317,7 @@ int mca_battery_shutdown_parse_dt(void *data)
 				    use_dod_gl ? "dod_vcutoff_cfg_gl" :
 					     "dod_vcutoff_cfg",
 				    i, &tmp_string))
-				return -1;
+				goto error;
 
 			row = i / MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX;
 			col = i % MCA_BATTERY_SHUTDOWN_TEMP_PARA_MAX;
@@ -358,12 +363,15 @@ int mca_battery_shutdown_parse_dt(void *data)
 					WEIGHT_LEVEL_MAX);
 	}
 
-	return 0;
+	ret = 0;
+	goto out;
 
 error:
 	kfree(temp_info);
 	temp_info = NULL;
-	return -1;
+out:
+	of_node_put(gl_node);
+	return ret;
 }
 
 #define ROLLBACK_SHUTDOWN_VOLT_MAX 3000
