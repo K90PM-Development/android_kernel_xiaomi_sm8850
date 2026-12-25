@@ -157,13 +157,15 @@ static int cp_read_i2c_block_data(struct i2c_client *client, u8 reg,
 
 static int cp_update_bits(struct i2c_client *client, u8 reg, u8 mask, u8 val)
 {
-	u8 tmp;
+	u8 tmp = 0;
+	int ret;
 
-	cp_read_byte(client, reg, &tmp);
+	ret = cp_read_byte(client, reg, &tmp);
+	if (ret < 0)
+		return ret;
 	tmp &= ~mask;
 	tmp |= val & mask;
-	cp_write_byte(client, reg, tmp);
-	return 0;
+	return cp_write_byte(client, reg, tmp);
 }
 /***********************end **********************/
 
