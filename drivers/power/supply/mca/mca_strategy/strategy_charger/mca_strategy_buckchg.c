@@ -880,7 +880,7 @@ strategy_buckchg_reset_charge_para(struct strategy_buckchg_dev *info)
 	mca_vote(info->buck_5v_in_voter, "pmic_inductor", false, 0);
 
 	mca_vote(info->buck_5v_ich_voter, "wire_chg_type", true,
-		 STATEGY_INPUT_DEFAULT_VALUE);
+		 STATEGY_CHARGE_CURRENT_DEFAULT_VALUE);
 
 	mca_vote(info->buck_9v_ich_voter, "wire_chg_type", true,
 		 STATEGY_CHARGE_CURRENT_DEFAULT_VALUE);
