@@ -210,7 +210,7 @@ static void mca_buckchg_base_jeita_update(struct mca_buckchg_jeita_dev *info)
 			last_chg_curr = info->base_proc_data.max_chg_curr;
 		}
 	} else if (info->base_proc_data.max_chg_curr < last_chg_curr) {
-		if (vbat_index != -1 &&
+		if (vbat_index > 0 &&
 		    vbat > jeita_data->volt_para.volt_data[vbat_index - 1]
 				   .voltage) {
 			data_change = 1;
@@ -372,7 +372,7 @@ static void mca_buckchg_flip_jeita_update(struct mca_buckchg_jeita_dev *info)
 			last_chg_curr = info->flip_proc_data.max_chg_curr;
 		}
 	} else if (info->flip_proc_data.max_chg_curr < last_chg_curr) {
-		if (vbat_index != -1 &&
+		if (vbat_index > 0 &&
 		    vbat > jeita_data->volt_para.volt_data[vbat_index - 1]
 				   .voltage) {
 			data_change = 1;
@@ -529,7 +529,7 @@ static void mca_buckchg_jeita_update(struct mca_buckchg_jeita_dev *info)
 				last_chg_curr = info->proc_data.max_chg_curr;
 			}
 		} else if (info->proc_data.max_chg_curr < last_chg_curr) {
-			if (vbat_index != -1 &&
+			if (vbat_index > 0 &&
 			    vbat > jeita_data->volt_para
 					    .volt_data[vbat_index - 1]
 					    .voltage) {
