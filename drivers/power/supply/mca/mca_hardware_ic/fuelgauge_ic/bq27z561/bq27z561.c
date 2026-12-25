@@ -6184,7 +6184,7 @@ static ssize_t fg_sysfs_store(struct device *dev,
 		info->count_lowtemp = val;
 		break;
 	case FG_IC_PROP_DEVICE_NAME:
-		strscpy(info->fake_device_name, buf, count + 1);
+		strscpy(info->fake_device_name, buf, sizeof(info->fake_device_name));
 		break;
 	case FG_IC_PROP_MONITOR_ISC:
 		fg_set_isc_alert_level(info, val);
