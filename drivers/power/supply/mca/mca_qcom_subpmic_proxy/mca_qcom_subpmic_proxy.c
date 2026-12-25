@@ -526,7 +526,7 @@ static int qcom_subpmic_get_otg_boost_src(void *data, int *src)
 
 	*src = sc->otg_boost_src;
 	mca_log_info("get otg_boost_src: %d\n", *src);
-	return sc->otg_boost_src;
+	return 0;
 }
 
 static int qcom_subpmic_is_charge_done(void *data, bool *done)
