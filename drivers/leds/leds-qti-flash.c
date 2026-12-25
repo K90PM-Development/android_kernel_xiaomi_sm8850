@@ -1792,7 +1792,7 @@ static int register_flash_device(struct qti_flash_led *led,
 		fnode->type = FLASH_LED_TYPE_TORCH;
 	} else {
 		pr_err("Incorrect flash LED type %s\n", temp_string);
-		return rc;
+		return -EINVAL;
 	}
 
 	rc = of_property_read_u32(node, "qcom,id", &val);
