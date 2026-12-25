@@ -835,18 +835,25 @@ static int gpio_mi_t1_probe(struct platform_device *pdev)
 	}
 
 	ret = mi_t1_modem_config(mi_t1_data);
-	if (ret) { mi_t1_modem_deconfig(mi_t1_data); }
+	if (ret)
+		dev_err(dev, "Failed to register modem SSR notifier: %d\n", ret);
 
-	proc_create_data(MI_T1_GPIO_PROC_NAME, 0777, NULL, &t1_gpio_fops,(void*)mi_t1_data);
+	proc_create_data(MI_T1_GPIO_PROC_NAME, 0660, NULL, &t1_gpio_fops,(void*)mi_t1_data);
 	return ret;
 }
 
 static void gpio_mi_t1_remove(struct platform_device *pdev)
 {
 	struct mi_t1_gpio_data *mi_t1_data = platform_get_drvdata(pdev);
-	mi_t1_modem_deconfig(mi_t1_data);
+	if (mi_t1_data->notifier)
+		mi_t1_modem_deconfig(mi_t1_data);
 	remove_proc_entry(MI_T1_GPIO_PROC_NAME,NULL);
-	sysfs_remove_group(&pdev->dev.kobj, &attribute_group);
+	if (b_legacy_drv)
+		sysfs_remove_group(&pdev->dev.kobj, &attribute_group);
+	cdev_del(&mi_t1_data->cdev);
+	device_destroy(mi_t1_data->mi_t1_class, mi_t1_data->mi_t1_major);
+	class_destroy(mi_t1_data->mi_t1_class);
+	unregister_chrdev_region(mi_t1_data->mi_t1_major, MINOR_NUMBER_COUNT);
 	dev_pm_clear_wake_irq(mi_t1_data->dev);
 
 	mutex_destroy(&mi_t1_data->lock);
