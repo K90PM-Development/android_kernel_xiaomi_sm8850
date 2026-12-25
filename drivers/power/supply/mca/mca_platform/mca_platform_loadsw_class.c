@@ -337,7 +337,7 @@ static void loadsw_sysfs_create_group(struct platform_loadsw_dev *loadsw)
 		}
 
 		if (j >= MCA_LOADSW_MAX_NUM) {
-			dev_set_drvdata(loadsw->sysfs_dev[j], NULL);
+			dev_set_drvdata(loadsw->sysfs_dev[i], NULL);
 			mca_log_err("fail match loadsw_dev_name =%s\n",
 				    loadsw_dev_name);
 		}
