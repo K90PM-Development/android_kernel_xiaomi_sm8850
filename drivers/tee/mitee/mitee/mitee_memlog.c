@@ -573,7 +573,7 @@ int mitee_memlog_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, s);
 
 	/* create /proc/mitee_log */
-	s->proc = proc_create_data("mitee_log", 0444, NULL, &mitee_memlog_fops,
+	s->proc = proc_create_data("mitee_log", 0400, NULL, &mitee_memlog_fops,
 				   s);
 	if (!s->proc) {
 		pr_info("mitee_log proc_create failed!\n");
@@ -582,7 +582,7 @@ int mitee_memlog_probe(struct platform_device *pdev)
 	}
 
 	/* create /proc/mitee_log_key */
-	s->proc_key = proc_create_data("mitee_log_key", 0444, NULL,
+	s->proc_key = proc_create_data("mitee_log_key", 0400, NULL,
 				       &mitee_memlog_key_fops, s);
 	if (!s->proc_key) {
 		pr_info("mitee_log proc_key_create failed!\n");
