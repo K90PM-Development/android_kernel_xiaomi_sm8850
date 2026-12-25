@@ -4913,7 +4913,7 @@ static int mca_quick_charge_parse_dt(struct mca_quick_charge_info *info)
 		of_property_read_bool(node, "pmic-chg-need-fixed-volt");
 	(void)mca_parse_dts_u32(node, "max_vbat_threshold",
 				&info->max_vbat_threshold, 5000);
-	(void)mca_parse_dts_u32(node, "support_curr_monitor",
+	(void)mca_parse_dts_u32(node, "support_monitor_current",
 				&info->support_curr_monitor, 0);
 	(void)mca_parse_dts_u32(node, "curr_monitor_time_s",
 				&info->curr_monitor_time_s, 0);
