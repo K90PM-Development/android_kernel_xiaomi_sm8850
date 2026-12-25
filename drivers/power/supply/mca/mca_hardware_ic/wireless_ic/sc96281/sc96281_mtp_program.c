@@ -207,7 +207,9 @@ static int sc96281_write_register(struct sc96281 *sc, uint16_t reg,
 		return -1;
 	}
 
-	ret = sc96281_write_block(sc, reg - (reg % 4), r_data, 4);
+	ret = sc96281_read_block(sc, reg - (reg % 4), r_data, 4);
+	if (ret < 0)
+		return ret;
 
 	for (i = 0; i < len; i++) {
 		r_data[(reg % 4) + i] = *(data + i);
