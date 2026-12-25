@@ -70,38 +70,44 @@ void mitee_dynamic_mem_remove_node(uint64_t mem_handle)
 {
 	struct mitee_dynamic_mem_queue *queue = get_mitee_dynamic_mem_queue();
 	struct mem_desc *desc = NULL;
+	struct mem_desc *found = NULL;
 	struct mem_desc *tmp = NULL;
 
 	mutex_lock(&queue->mem_mut);
 	list_for_each_entry_safe(desc, tmp, &queue->mem_node, node) {
 		if (desc->global_id == mem_handle) {
 			list_del(&desc->node);
+			found = desc;
 			break;
 		}
 	}
 	mutex_unlock(&queue->mem_mut);
 
-	if (!desc)
+	if (!found) {
 		pr_err("mitee dynamic mem: unknown pagelist 0x%llx\n", mem_handle);
+		return;
+	}
 
-	kfree(desc);
-	return;
+	kfree(found);
 }
 
 struct mem_desc *mitee_dynamic_mem_find_node(uint64_t mem_handle)
 {
 	struct mitee_dynamic_mem_queue *queue = get_mitee_dynamic_mem_queue();
 	struct mem_desc *desc = NULL;
+	struct mem_desc *found = NULL;
 	struct mem_desc *tmp = NULL;
 
 	mutex_lock(&queue->mem_mut);
 	list_for_each_entry_safe(desc, tmp, &queue->mem_node, node) {
-		if (desc->global_id == mem_handle)
+		if (desc->global_id == mem_handle) {
+			found = desc;
 			break;
+		}
 	}
 	mutex_unlock(&queue->mem_mut);
 
-	return desc;
+	return found;
 }
 
 
