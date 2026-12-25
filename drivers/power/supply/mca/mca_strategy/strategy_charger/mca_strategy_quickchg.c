@@ -4141,8 +4141,8 @@ static void mca_quick_charge_parse_stage_para(
 
 	volt_info->stage_para =
 		kcalloc(volt_info->volt_para_size * 2, sizeof(int), GFP_KERNEL);
-	if (!volt_info->volt_para) {
-		mca_log_err("volt para no mem\n");
+	if (!volt_info->stage_para) {
+		mca_log_err("stage para no mem\n");
 		return;
 	}
 
