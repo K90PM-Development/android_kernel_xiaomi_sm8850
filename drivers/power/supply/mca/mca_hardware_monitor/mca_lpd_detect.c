@@ -41,6 +41,8 @@ static struct mca_lpd_dev *g_lpd;
 
 int lpd_is_charging_limit(void)
 {
+	if (!g_lpd)
+		return 0;
 	return g_lpd->lpd_charging;
 }
 EXPORT_SYMBOL(lpd_is_charging_limit);
@@ -59,7 +61,7 @@ struct mca_sysfs_attr_info lpd_sysfs_field_tbl[] = {
 	mca_sysfs_attr_ro(lpd_sysfs, 0440, LPD_PROP_CC1, cc1),
 	mca_sysfs_attr_ro(lpd_sysfs, 0440, LPD_PROP_CC2, cc2),
 	mca_sysfs_attr_ro(lpd_sysfs, 0440, LPD_PROP_DP, dp),
-	mca_sysfs_attr_ro(lpd_sysfs, 0440, LPD_PROP_DP, dm),
+	mca_sysfs_attr_ro(lpd_sysfs, 0440, LPD_PROP_DM, dm),
 	mca_sysfs_attr_rw(lpd_sysfs, 0664, LPD_PROP_CHARGING, lpd_charging),
 	mca_sysfs_attr_rw(lpd_sysfs, 0664, LPD_PROP_CONTROL, lpd_control),
 	mca_sysfs_attr_rw(lpd_sysfs, 0664, LPD_PROP_UART_CONTROL, uart_control),
