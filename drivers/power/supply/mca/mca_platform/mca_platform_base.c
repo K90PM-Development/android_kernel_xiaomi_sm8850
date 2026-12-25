@@ -120,12 +120,10 @@ static int mca_platform_base_parse_dt(struct mca_platform_base_device *dev)
 			return rc;
 		}
 
-		for (i = 0; i < dev->slave_addr_num; i++) {
-			dev->plat_i2c[i] = devm_kzalloc(
-				dev->dev, sizeof(**dev->plat_i2c), GFP_KERNEL);
-			if (dev->plat_i2c == NULL)
-				return -ENOMEM;
-		}
+		dev->plat_i2c = devm_kcalloc(dev->dev, dev->slave_addr_num,
+					     sizeof(*dev->plat_i2c), GFP_KERNEL);
+		if (!dev->plat_i2c)
+			return -ENOMEM;
 	}
 
 	return rc;
