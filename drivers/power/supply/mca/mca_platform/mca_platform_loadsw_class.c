@@ -241,7 +241,7 @@ static ssize_t loadsw_sysfs_show(struct device *dev,
 	case LOADSW_PROP_IBAT_LIMIT:
 		platform_class_loadsw_get_ibat_limit(*loadsw_index,
 						     &(val.intval));
-		count = scnprintf(buf, PAGE_SIZE, "%d\n", val.boolval);
+		count = scnprintf(buf, PAGE_SIZE, "%d\n", val.intval);
 		break;
 	case LOADSW_PROP_LOW_POWER:
 		platform_class_loadsw_get_lowpower_mode(*loadsw_index,
