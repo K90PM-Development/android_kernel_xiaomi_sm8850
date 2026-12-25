@@ -4499,15 +4499,18 @@ strategy_wireless_debug_process_data(const char *buf,
 	int ret = 0;
 
 	mca_log_info("buf length is %zu\n", strlen(buf));
-	memcpy(buf_tmp, buf, strlen(buf));
+	if (strscpy(buf_tmp, buf, sizeof(buf_tmp)) < 0)
+		return -EINVAL;
 	pchar = strsep(&str, " ");
-	while (pchar != NULL) {
+	while (pchar != NULL && count < ARRAY_SIZE(args)) {
 		if (kstrtoint(pchar, 10, &args[count]))
 			return -1;
 		mca_log_info("args[%d]: %d\n", count, args[count]);
 		pchar = strsep(&str, " ");
 		++count;
 	}
+	if (!count)
+		return -EINVAL;
 
 	switch (args[0]) {
 	case DEBUG_SET_FCC:
