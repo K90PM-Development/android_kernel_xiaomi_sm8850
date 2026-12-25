@@ -362,7 +362,9 @@ static ssize_t mca_charge_if_sysfs_store(struct device *dev,
 	if (!info)
 		return -EINVAL;
 	if (info->sysfs_attr_name == MCA_CHRAGE_IF_SYSFS_SHIPMODE) {
-		strcpy(value_str, buf);
+		if (count >= sizeof(value_str))
+			return -EINVAL;
+		strscpy(value_str, buf, sizeof(value_str));
 		strcpy(type_name, "buck");
 		strcpy(user_name, "micharger");
 	} else {
