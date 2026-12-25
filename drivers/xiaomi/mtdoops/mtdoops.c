@@ -639,11 +639,10 @@ static ssize_t mtdoops_read(struct file *file, char __user *buf, size_t len, lof
 {
     ssize_t ret;
 
-    if (*ppos >= MTD_SIZE)
+    if (*ppos < 0 || *ppos >= MTD_SIZE)
         return 0;
 
-    if (*ppos + len > MTD_SIZE)
-        len = MTD_SIZE - *ppos;
+    len = min_t(size_t, len, MTD_SIZE - *ppos);
 
     if (copy_to_user(buf, mtd_buffer + *ppos, len)) {
         MTN_PRINT_ERR("mtdoops_read: copy_to_user failed at offset %lld, len %zu\n", *ppos, len);
@@ -660,11 +659,10 @@ static ssize_t mtdoops_write(struct file *file, const char __user *buf, size_t l
 {
     ssize_t ret;
 
-    if (*ppos >= MTD_SIZE)
+    if (*ppos < 0 || *ppos >= MTD_SIZE)
         return -ENOSPC;
 
-    if (*ppos + len > MTD_SIZE)
-        len = MTD_SIZE - *ppos;
+    len = min_t(size_t, len, MTD_SIZE - *ppos);
 
     if (copy_from_user(mtd_buffer + *ppos, buf, len)) {
         MTN_PRINT_ERR("mtdoops_write: copy_from_user failed at offset %lld, len %zu\n", *ppos, len);
