@@ -712,9 +712,9 @@ static int bool_sel(struct sc96281 *sc, bool en)
 	}
 
 	if (en) {
-		data[0] |= ATE_BOOT_BIT;
+		data[0] |= BIT(ATE_BOOT_BIT);
 	} else {
-		data[0] &= 0xFF;
+		data[0] &= ~BIT(ATE_BOOT_BIT);
 	}
 
 	return sc96281_write_block(sc, addr_sel_l, data, FOUR_BYTE_ALIGN);
