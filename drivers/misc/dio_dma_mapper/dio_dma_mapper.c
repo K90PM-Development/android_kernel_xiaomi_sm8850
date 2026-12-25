@@ -98,7 +98,7 @@ static vm_fault_t dma_heap_vm_fault(struct vm_fault *vmf)
 {
 	struct vm_area_struct *vma = vmf->vma;
 	struct dio_dma_data *data = vma->vm_private_data;
-	if (vmf->pgoff > data->pagecount) {
+	if (vmf->pgoff >= data->pagecount) {
 		pr_err("%lu is not an valid page\n", vmf->pgoff);
 		return VM_FAULT_SIGBUS;
 	}
@@ -112,12 +112,13 @@ static const struct vm_operations_struct dio_dma_heap_vm_ops = {
 static int dio_dma_mapper_mmap(struct file *file, struct vm_area_struct *vma)
 {
 	struct dio_dma_data *data = file->private_data;
-	if (data && data->pagecount == 0) {
+	if (!data || data->pagecount == 0) {
 		pr_err("not attach dma buf yet\n");
 		return -EINVAL;
 	}
 	/* check for overflowing the buffer's size */
-	if (vma->vm_pgoff + vma_pages(vma) > data->pagecount) {
+	if (vma->vm_pgoff >= data->pagecount ||
+	    vma_pages(vma) > data->pagecount - vma->vm_pgoff) {
 		pr_err("%s %lu is not an valid page\n", __func__,
 		       vma->vm_pgoff);
 		return -EINVAL;
@@ -134,16 +135,22 @@ static int dio_dma_mapper_open(struct inode *node, struct file *fp)
 {
 	struct dio_dma_data *data =
 		kzalloc(sizeof(struct dio_dma_data), GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
 	fp->private_data = data;
 	return 0;
 }
 static void release_dio_dma_data(struct dio_dma_data *data)
 {
 	struct dma_buf *dmabuf = data->dmabuf;
-	dma_buf_unmap_attachment(data->attachment, data->sgt,
-				 DMA_BIDIRECTIONAL);
-	dma_buf_detach(dmabuf, data->attachment);
-	dma_buf_put(dmabuf);
+
+	if (data->attachment && data->sgt)
+		dma_buf_unmap_attachment(data->attachment, data->sgt,
+					 DMA_FROM_DEVICE);
+	if (dmabuf && data->attachment)
+		dma_buf_detach(dmabuf, data->attachment);
+	if (dmabuf)
+		dma_buf_put(dmabuf);
 	if (data->pages) {
 		vfree(data->pages);
 		data->pages = NULL;
