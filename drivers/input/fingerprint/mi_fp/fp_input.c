@@ -53,8 +53,15 @@ static void xiaomifp_input_event(struct input_handle *handle,
 {
 	if (type == EV_ABS) {
 		if (code == ABS_MT_SLOT) {
+			if (value < 0 || value >= ARRAY_SIZE(fp_dev->position.touch_x)) {
+				pr_debug("mi_fp: invalid ABS_MT_SLOT %d\n", value);
+				return;
+			}
 			fp_dev->position.SLOT_CUR = value;
 		} else {
+			if (fp_dev->position.SLOT_CUR < 0 ||
+			    fp_dev->position.SLOT_CUR >= ARRAY_SIZE(fp_dev->position.touch_x))
+				return;
 			if (code == ABS_MT_POSITION_X) {
 				fp_dev->position.touch_x[fp_dev->position.SLOT_CUR] = (value/100);
 			}
