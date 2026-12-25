@@ -198,10 +198,10 @@ static int __fg_read_block(struct i2c_client *client, u8 reg, u8 *buf, u8 len)
 
 			/* print block data */
 			cnt = scnprintf(tmp, sizeof(tmp), "block data: ");
-			for(i = 0; i < len; i++) {
-				cnt = scnprintf(tmp + cnt, sizeof(tmp), "0x%02X ", buf[i]);
+			for(i = 0; i < len && cnt < sizeof(tmp) - 1; i++) {
+				cnt += scnprintf(tmp + cnt, sizeof(tmp) - cnt, "0x%02X ", buf[i]);
 			}
-			scnprintf(tmp + cnt, sizeof(tmp), "\n");
+			scnprintf(tmp + cnt, sizeof(tmp) - cnt, "\n");
 			mca_log_err("%s", tmp);
 			usleep_range(4000, 4100);
 			retry_cnt++;
@@ -247,10 +247,10 @@ static int __fg_write_block(struct i2c_client *client, u8 reg, u8 *buf, u8 len)
 
 			/* print block data */
 			cnt = scnprintf(tmp, sizeof(tmp), "block data: ");
-			for(i = 0; i < len + 1; i++) {
-				cnt = scnprintf(tmp + cnt, sizeof(tmp), "0x%02X ", wbuf[i]);
+			for(i = 0; i < len + 1 && cnt < sizeof(tmp) - 1; i++) {
+				cnt += scnprintf(tmp + cnt, sizeof(tmp) - cnt, "0x%02X ", wbuf[i]);
 			}
-			scnprintf(tmp + cnt, sizeof(tmp),"\n");
+			scnprintf(tmp + cnt, sizeof(tmp) - cnt,"\n");
 			mca_log_err("%s", tmp);
 			usleep_range(4000, 4100);
 			retry_cnt++;
