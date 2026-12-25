@@ -250,9 +250,9 @@ static int strategy_pd_auth_set_vdm_cmd(const char *buf, int active_port)
 	unsigned char data[PD_AUTH_VDM_CMD_HEX_DATA_LEN] = { 0 };
 	unsigned int count;
 
-	ret = sscanf(buf, "%d,%s\n", &cmd, buffer);
-	if (!ret)
-		return ret;
+	ret = sscanf(buf, "%d,%127s\n", &cmd, buffer);
+	if (ret != 2)
+		return -EINVAL;
 
 	mca_log_info("buf:%s cmd:%d, buffer:%s\n", buf, cmd, buffer);
 
