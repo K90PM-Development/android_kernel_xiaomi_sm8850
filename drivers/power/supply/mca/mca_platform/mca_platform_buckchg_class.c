@@ -156,7 +156,7 @@ int platform_class_buckchg_ops_get_usb_sns_volt(unsigned int role,
 	struct platform_class_buckchg_data *temp_data =
 		platform_class_buckchg_get_ops_data(role);
 
-	if (platform_class_buckchg_invalid_ops(temp_data, get_bus_volt))
+	if (platform_class_buckchg_invalid_ops(temp_data, get_usb_sns_volt))
 		return -1;
 
 	return temp_data->ops->get_usb_sns_volt(temp_data->data, bus_volt);
