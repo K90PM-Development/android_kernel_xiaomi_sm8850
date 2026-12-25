@@ -1322,7 +1322,7 @@ static int sc8581_get_tdie(struct sc8581_device *cp, int *tdie)
 			mca_log_err("read tdie adc failed, ret=%d\n", ret);
 			return 0;
 		}
-		val = (byte_h & SC8581_TDIE_POL_H_MASK << 8) |
+		val = ((byte_h & SC8581_TDIE_POL_H_MASK) << 8) |
 		      (byte_l & SC8581_TDIE_POL_L_MASK);
 	}
 
