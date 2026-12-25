@@ -908,7 +908,13 @@ static void
 business_charger_process_quick_revchg(struct business_charger *charger,
 				      unsigned int event, void *data)
 {
-	int auth_pos = *((int *)data);
+	int auth_pos;
+
+	if (!data) {
+		mca_log_err("quick revchg event %#x missing payload\n", event);
+		return;
+	}
+	auth_pos = *((int *)data);
 
 	mca_log_info("handle quick revchg changed: %#x\n", auth_pos);
 	mca_strategy_func_process(STRATEGY_FUNC_TYPE_BUCK_CHARGE, event,
