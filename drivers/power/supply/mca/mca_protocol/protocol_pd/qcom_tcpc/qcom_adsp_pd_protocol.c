@@ -78,8 +78,8 @@ struct adsp_pd_protocol {
 static int adsp_pd_protocol_get_pps_max_power(unsigned int *max_power,
 					      void *data)
 {
-	return mca_adsp_glink_write_prop(PD_PROP_PPS_MAX_POWER, max_power,
-					 sizeof(*max_power));
+	return mca_adsp_glink_read_prop(PD_PROP_PPS_MAX_POWER, max_power,
+					sizeof(*max_power));
 }
 
 static int adsp_pd_protocol_select_pps_pdo(int volt, int curr, void *data)
@@ -368,16 +368,14 @@ static int adsp_pd_protocol_request_vdm_cmd(enum uvdm_state cmd,
 		prop = PD_PROP_VDM_TEMP;
 		break;
 	case USBPD_UVDM_SESSION_SEED:
-		if (data_len < 4) {
-			prop = 0;
-		} else {
-			adsp_pd_vdm_bswap4(vdm_data);
-			prop = PD_PROP_VDM_SESSION_SEED;
-		}
+		if (data_len < 4 * sizeof(u32))
+			return -EINVAL;
+		adsp_pd_vdm_bswap4(vdm_data);
+		prop = PD_PROP_VDM_SESSION_SEED;
 		break;
 	case USBPD_UVDM_AUTHENTICATION:
-		if (data_len < 4)
-			return -1;
+		if (data_len < 4 * sizeof(u32))
+			return -EINVAL;
 		adsp_pd_vdm_bswap4(vdm_data);
 		prop = PD_PROP_VDM_AUTH;
 		break;
@@ -388,8 +386,8 @@ static int adsp_pd_protocol_request_vdm_cmd(enum uvdm_state cmd,
 		prop = PD_PROP_VDM_REMOVE_COMP;
 		break;
 	case USBPD_UVDM_REVERSE_AUTHEN:
-		if (data_len < 4)
-			return -1;
+		if (data_len < 4 * sizeof(u32))
+			return -EINVAL;
 		adsp_pd_vdm_bswap4(vdm_data);
 		prop = PD_PROP_VDM_REVERSE_AUTH;
 		break;
