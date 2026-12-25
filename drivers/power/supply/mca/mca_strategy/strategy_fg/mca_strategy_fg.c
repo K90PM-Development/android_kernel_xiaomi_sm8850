@@ -2379,8 +2379,11 @@ static int mca_strategy_update_fg_info(struct strategy_fg *fg)
 	fg->batt_rm = fg->batt_info.rm;
 	fg->batt_fcc = fg->batt_info.fcc;
 	fg->batt_soh = fg->batt_info.soh;
-	fg->batt_raw_soc =
-		((fg->batt_rm / 1000) * 10000) / (fg->batt_fcc / 1000);
+	if (fg->batt_fcc >= 1000)
+		fg->batt_raw_soc =
+			((fg->batt_rm / 1000) * 10000) / (fg->batt_fcc / 1000);
+	else
+		fg->batt_raw_soc = 0;
 
 	if (0) {
 		ret = strategy_fg_ops_get_curr(fg, &fg->batt_current);
@@ -2862,6 +2865,9 @@ static int strategy_fg_get_parallel_rsoc(struct strategy_fg *fg, int *rsoc)
 	ret |= platform_fg_ops_get_fcc(FG_IC_SLAVE, &slave_fcc);
 	if (ret)
 		return -1;
+
+	if (master_fcc + slave_fcc <= 0)
+		return -EINVAL;
 
 	master_weight = master_fcc * 100 / (master_fcc + slave_fcc);
 	slave_weight = 100 - master_weight;
