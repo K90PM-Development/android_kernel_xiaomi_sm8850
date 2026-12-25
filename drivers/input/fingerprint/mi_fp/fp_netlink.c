@@ -26,7 +26,7 @@ void fp_netlink_send(struct fp_device *fp_dev, const int command)
 
 	/*alloc data buffer for sending to native */
 	/*malloc data space at least 1500 bytes, which is ethernet data length */
-	skb = alloc_skb(MAX_NL_MSG_LEN, GFP_ATOMIC);
+	skb = alloc_skb(NLMSG_SPACE(MAX_NL_MSG_LEN), GFP_ATOMIC);
 	if (skb == NULL) {
 		return;
 	}
@@ -43,8 +43,8 @@ void fp_netlink_send(struct fp_device *fp_dev, const int command)
 
 	*(char *)NLMSG_DATA(nlh) = command;
 	ret = netlink_unicast(nl_sk, skb, pid, MSG_DONTWAIT);
-	if (ret == 0) {
-		pr_debug("send failed\n");
+	if (ret < 0) {
+		pr_debug("send failed: %d\n", ret);
 		return;
 	}
 }
