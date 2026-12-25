@@ -3529,9 +3529,9 @@ static int fg_set_cutoff_voltage(struct bq_fg_chip *bq, int value)
 	int ret = 0;
 	u8 data[2] = {0xb8, 0x0b};
 
-	if (value < TERM_VOLTAGE_MIN && value > TERM_VOLTAGE_MAX) {
+	if (value < TERM_VOLTAGE_MIN || value > TERM_VOLTAGE_MAX) {
 		mca_log_info("term_voltage over range\n");
-		return ret;
+		return -EINVAL;
 	}
 
 	data[0] = (value & 0xFF);
