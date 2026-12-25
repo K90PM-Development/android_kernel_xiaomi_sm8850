@@ -615,14 +615,19 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			fp_disable_irq(fp_dev);
 			break;
 
-		case FP_IOC_DEV_INFO:
+		case FP_IOC_DEV_INFO: {
+			char dev_info[30] = { 0 };
+
 			pr_debug( "FP_IOC_DEV_INFO ======\n" );
-			if(copy_to_user((char __user *)arg, (char *)fp_dev->vendor_names, 30*sizeof(char))) {
+			if (fp_dev->vendor_names)
+				strscpy(dev_info, fp_dev->vendor_names, sizeof(dev_info));
+			if (copy_to_user((char __user *)arg, dev_info, sizeof(dev_info))) {
 				pr_debug( "FP_IOC_DEV_INFO failed!\n" );
 				retval = -EFAULT;
 				break;
 			}
 			break;
+		}
 
 		case FP_IOC_RESET_PULL_FLAG:
 			pr_debug( "FP_IOC_RESET_PULL_FLAG ======\n" );
