@@ -1504,7 +1504,7 @@ static void wireless_sysfs_create_group(struct platform_wireless_dev *wireless)
 		}
 
 		if (j >= MCA_WIRELESS_MAX_NUM) {
-			dev_set_drvdata(wireless->sysfs_dev[j], NULL);
+			dev_set_drvdata(wireless->sysfs_dev[i], NULL);
 			mca_log_err("fail match wireless_dev_name =%s\n",
 				    wireless_dev_name);
 		}
