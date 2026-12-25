@@ -141,7 +141,7 @@ static void mca_log_proc_log_info(char *buff, int len,
 		info->log_buff_cache[info->lastest_cache] = info->log_buff;
 		info->log_buff = NULL;
 		info->lastest_cache++;
-		if (info->lastest_cache == info->max_cache_num) {
+		if (info->lastest_cache >= info->max_cache_num) {
 			info->lastest_cache = 0;
 			kfree(info->log_buff_cache[0]);
 			info->log_buff_cache[0] = NULL;
