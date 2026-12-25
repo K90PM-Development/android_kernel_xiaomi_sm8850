@@ -40,9 +40,12 @@ static bool xm_hap_exception_enable = false;
 	cdev_tevent_destroy(event)
 static void xm_hap_driver_exception_handler(int exception_code, ...) {
 #if IS_ENABLED(CONFIG_MIEV)
-	struct misight_mievent *event  = cdev_tevent_alloc(exception_code);
+	struct misight_mievent *event;
 	va_list	args;
 	if (!xm_hap_exception_enable)
+		return;
+	event = cdev_tevent_alloc(exception_code);
+	if (!event)
 		return;
 	va_start(args, exception_code);
 	switch (exception_code) {
