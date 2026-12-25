@@ -135,38 +135,41 @@ static long ir_spi_chardev_ioctl(struct file *file, unsigned int cmd,
 			 * the user is trying to set the same
 			 * length of the current value
 			 */
-			if (idata->xfer.len == p)
-				return 0;
-			/*
-			 * multiple users should use the driver with the
-			 * length, otherwise return EPERM same data
-			 */
-			if (idata->nusers > 1)
-				return -EPERM;
-			/*
-			 * if the buffer is already allocated, reallocate it with the
-			 * desired value. If the desired value is 0, then the buffer is
-			 * freed from krealloc()
-			 */
-			if (idata->xfer.len){
-				new = krealloc(idata->buffer, p, GFP_DMA);
-				}
-			else{
-				if ((p>idata->buffer_size) || (idata->buffer == NULL)){
-					printk ("IR new malloc %d",(int)idata->xfer.len);
-					if (idata->buffer != NULL)
-					{
-						kfree (idata->buffer);
-						idata->buffer = NULL;
-					}
-					new = kmalloc(p, GFP_DMA);
-					if (!new)
-						return -ENOMEM;
-					idata->buffer = new;
-					idata->buffer_size = p;
-				}
-			}
 			mutex_lock(&idata->mutex);
+			if (idata->xfer.len == p) {
+				mutex_unlock(&idata->mutex);
+				return 0;
+			}
+			if (idata->nusers > 1) {
+				mutex_unlock(&idata->mutex);
+				return -EPERM;
+			}
+			if (p > 1024 * 1024) {
+				mutex_unlock(&idata->mutex);
+				return -EINVAL;
+			}
+			if (p == 0) {
+				kfree(idata->buffer);
+				idata->buffer = NULL;
+				idata->buffer_size = 0;
+			} else if (idata->xfer.len) {
+				new = krealloc(idata->buffer, p, GFP_KERNEL | GFP_DMA);
+				if (!new) {
+					mutex_unlock(&idata->mutex);
+					return -ENOMEM;
+				}
+				idata->buffer = new;
+				idata->buffer_size = p;
+			} else if ((p > idata->buffer_size) || (idata->buffer == NULL)) {
+				new = kmalloc(p, GFP_KERNEL | GFP_DMA);
+				if (!new) {
+					mutex_unlock(&idata->mutex);
+					return -ENOMEM;
+				}
+				kfree(idata->buffer);
+				idata->buffer = new;
+				idata->buffer_size = p;
+			}
 			idata->xfer.len = p;
 			mutex_unlock(&idata->mutex);
 			return 0;
@@ -203,24 +206,28 @@ static int ir_spi_probe(struct spi_device *spi)
 	ir_spi_data_g = idata;
 	idata->xfer.bits_per_word = IR_SPI_BIT_PER_WORD;
 	idata->xfer.speed_hz = IR_SPI_DEFAULT_FREQUENCY;
-	buffer = kmalloc(IR_SPI_DATA_BUFFER, GFP_DMA);
+	buffer = kmalloc(IR_SPI_DATA_BUFFER, GFP_KERNEL | GFP_DMA);
 	if (!buffer)
 	{
 		return -ENOMEM;
 	}
 	idata->buffer = buffer;
 	idata->buffer_size = IR_SPI_DATA_BUFFER;
-	misc_register(&ir_spi_dev_drv);
+	if (misc_register(&ir_spi_dev_drv)) {
+		kfree(idata->buffer);
+		idata->buffer = NULL;
+		return -ENODEV;
+	}
 	return 0;
 }
 static void ir_spi_remove(struct spi_device *spi)
 {
 	struct ir_spi_data *idata = spi_get_drvdata(spi);
+	misc_deregister(&ir_spi_dev_drv);
 	if (idata->buffer != NULL){
 		kfree(idata->buffer);
 		idata->buffer = NULL;
 	}
-	misc_deregister(&ir_spi_dev_drv);
 	return;
 }
 static const struct of_device_id ir_spi_of_match[] = {
