@@ -149,7 +149,6 @@ struct device *mca_sysfs_create_group(const char *cls_name,
 	return l_device;
 
 error:
-	put_device(l_device);
 	device_unregister(l_device);
 	return NULL;
 }
@@ -165,9 +164,8 @@ void mca_sysfs_remove_group(const char *cls_name, struct device *dev,
 		return;
 
 	sysfs_remove_group(&dev->kobj, group);
-	put_device(dev);
 	class_node = mca_sysfs_get_class_node(cls_name);
-	if (!class_node && !list_empty(&class_node->dev_list_header)) {
+	if (class_node && !list_empty(&class_node->dev_list_header)) {
 		list_for_each_entry_safe(dev_node, temp_node,
 					 &class_node->dev_list_header, node) {
 			if (dev_node->dev == dev) {
@@ -326,8 +324,7 @@ static int mca_sysfs_init(void)
 		dev_node = NULL;
 	}
 
-	if (!dev_node)
-		kfree(dev_node);
+	kfree(dev_node);
 
 	return 0;
 }
