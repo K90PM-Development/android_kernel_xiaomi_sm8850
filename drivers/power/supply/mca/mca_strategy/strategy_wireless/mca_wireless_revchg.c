@@ -2265,7 +2265,7 @@ static int mca_wireless_rev_process_event(int event, int value, void *data)
 		break;
 	case MCA_EVENT_CC_SHORT_VBUS:
 		mca_log_info("cc short vbus event %d\n", value);
-		mca_vote(info->usbin_rev_disable_voter, "antiburn", true,
+		mca_vote(info->usbin_rev_disable_voter, "cc_short_vbus", true,
 			 value);
 		break;
 	case MCA_EVENT_CP_CBOOT_FAIL:
