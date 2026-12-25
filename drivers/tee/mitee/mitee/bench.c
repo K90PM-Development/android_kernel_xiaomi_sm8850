@@ -105,7 +105,7 @@ static void optee_pmu_disable(void *data)
 	/* Disable EL0 access */
 	asm volatile("msr pmuserenr_el0, %0" ::"r"((u64)0));
 	/* Disable PMU counters */
-	armv8pmu_pmcr_write(armv8pmu_pmcr_read() | ~OPTEE_BENCH_ARMV8_PMCR_E);
+	armv8pmu_pmcr_write(armv8pmu_pmcr_read() & ~OPTEE_BENCH_ARMV8_PMCR_E);
 #else
 	/* Disable all PMU counters */
 	asm volatile("mcr p15, 0, %0, c9, c12, 0" ::"r"(0));
@@ -158,8 +158,8 @@ void optee_bm_timestamp(void)
 	ts_data.src = OPTEE_BENCH_KMOD;
 	cpu_buf->stamps[ts_i & OPTEE_BENCH_MAX_MASK] = ts_data;
 
-	up_read(&optee_bench_ts_rwsem);
-
 	put_cpu();
+
+	up_read(&optee_bench_ts_rwsem);
 }
 #endif  /* CONFIG_MITEE_BENCHMARK */
