@@ -999,7 +999,7 @@ static void cp_sysfs_create_group(struct platform_cp_dev *cp)
 		}
 
 		if (j >= MCA_CP_MAX_NUM) {
-			dev_set_drvdata(cp->sysfs_dev[j], NULL);
+			dev_set_drvdata(cp->sysfs_dev[i], NULL);
 			mca_log_err("fail match cp_dev_name =%s\n",
 				    cp_dev_name);
 		}
