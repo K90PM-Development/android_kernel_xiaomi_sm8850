@@ -141,9 +141,8 @@ static int mi_t1_modem_notify(struct notifier_block *nb, unsigned long action, v
 		dev_info(dev, "received modem %s event\n", notify_data->crashed ? "crashed" : "stopping");
 		if (T2_reg) {
 			dev_info(dev, "Enter T2 Modem recover mode\n");
-			char t2_default_value[12] = "000000000000";
-			for (int i = 0; i < 12; i++) {
-				gpio_mi_t1_set_general(mi_t1_data->dev, i, t2_default_value+i, 1);
+			for (int i = 0; i < MI_T1_GPIO_COUNT; i++) {
+				gpio_mi_t1_set_general(mi_t1_data->dev, i, "0", 1);
 			}
 			T2_lock_reg = true;
 		}
