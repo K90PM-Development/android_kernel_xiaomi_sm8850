@@ -2160,7 +2160,7 @@ static int mca_wireless_quick_charge_is_charge_abnormal(
 	if (info->proc_data.cur_work_cp == MCA_WLS_QUICK_CHG_CP_DUAL) {
 		(void)platform_class_cp_get_charging_enabled(CP_ROLE_MASTER,
 							     &chg_enable);
-		(void)platform_class_cp_get_charging_enabled(CP_ROLE_MASTER,
+		(void)platform_class_cp_get_charging_enabled(CP_ROLE_SLAVE,
 							     &chg_enable_slave);
 		if (chg_enable && chg_enable_slave)
 			return 0;
@@ -2465,8 +2465,8 @@ static void mca_wireless_quick_charge_parse_stage_para(
 
 	volt_info->stage_para =
 		kcalloc(volt_info->volt_para_size * 2, sizeof(int), GFP_KERNEL);
-	if (!volt_info->volt_para) {
-		mca_log_err("volt para no mem\n");
+	if (!volt_info->stage_para) {
+		mca_log_err("stage para no mem\n");
 		return;
 	}
 
