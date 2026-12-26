@@ -313,13 +313,12 @@ static int setup_ipc_irq(struct fp_device *fp_dev)
 	const char *desc = "qbt_ipc";
 
 	INIT_WORK(&fp_dev->fw_ipc.work, qbt_irq_report_event);
-	fp_dev->fw_ipc.work_init = true;
 
 	pr_debug("irq %d gpio %d\n",
 			fp_dev->fw_ipc.irq, fp_dev->fw_ipc.gpio);
 
-	if (fp_dev->fw_ipc.irq < 0) {
-		rc = fp_dev->fw_ipc.irq;
+	if (fp_dev->fw_ipc.irq <= 0) {
+		rc = fp_dev->fw_ipc.irq ? fp_dev->fw_ipc.irq : -EINVAL;
 		pr_err("no irq for gpio %d, error=%d\n",
 		  fp_dev->fw_ipc.gpio, rc);
 		goto end;
@@ -347,26 +346,39 @@ static int setup_ipc_irq(struct fp_device *fp_dev)
 		goto end;
 	}
 
+	fp_dev->fw_ipc.work_init = true;
+
 end:
-	pr_debug("Setup ipc irq success, rc=%d\n", rc);
+	pr_debug("Setup ipc irq rc=%d\n", rc);
 	return rc;
 }
 
-static void free_ipc_irq(struct fp_device *fp_dev)
+static int free_ipc_irq(struct fp_device *fp_dev)
 {
-	if (fp_dev->fw_ipc.irq) {
+	mutex_lock(&fp_dev->irq_lock);
+	if (!fp_dev->fw_ipc.work_init) {
+		mutex_unlock(&fp_dev->irq_lock);
+		return -EFAULT;
+	}
+	if (fp_dev->fw_ipc.irq > 0) {
+		if (fp_dev->ipc_irq_wake_enabled) {
+			disable_irq_wake(fp_dev->fw_ipc.irq);
+			fp_dev->ipc_irq_wake_enabled = false;
+		}
 		if (fp_dev->fw_ipc.irq_enabled) {
 			disable_irq(fp_dev->fw_ipc.irq);
 			fp_dev->fw_ipc.irq_enabled = false;
 			pr_debug("disable fw_ipc.irq success!\n");
 		} else {
-			pr_err("fw_ipc.irq is already disable!\n");
+			pr_debug("fw_ipc.irq is already disable!\n");
 		}
 		free_irq(fp_dev->fw_ipc.irq, fp_dev);
-		fp_dev->fw_ipc.work_init = false;
 	} else {
 		pr_err("fw_ipc.irq is not apply!\n");
 	}
+	fp_dev->fw_ipc.work_init = false;
+	mutex_unlock(&fp_dev->irq_lock);
+	return 0;
 }
 
 #endif
@@ -794,6 +806,7 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		case FP_IOC_REQUEST_RESOURCE:
 			pr_debug( "FP_IOC_REQUEST_RESOURCE ======\n" );
+			mutex_lock(&fp_dev->irq_lock);
 			if (!fp_dev->irq_request) {
 				gpio_direction_input(fp_dev->irq_gpio);
 
@@ -816,42 +829,53 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				retval = -EFAULT;
 				pr_err("irq thread already request\n");
 			}
+			mutex_unlock(&fp_dev->irq_lock);
 			break;
 
 		case FP_IOC_RELEASE_RESOURCE:
 			pr_debug( "FP_IOC_RELEASE_RESOURCE ======\n" );
-			if (fp_dev->irq_request && fp_dev->irq_num) {
-				fp_disable_irq(fp_dev);
+			mutex_lock(&fp_dev->irq_lock);
+			if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
+				disable_irq_wake(fp_dev->irq_num);
+				fp_dev->irq_wake_enabled = false;
+			}
+			if (fp_dev->irq_request && fp_dev->irq_num > 0) {
+				if (fp_dev->irq_enabled) {
+					disable_irq(fp_dev->irq_num);
+					fp_dev->irq_enabled = 0;
+				}
 				free_irq(fp_dev->irq_num, fp_dev);
 				fp_dev->irq_request = false;
 			} else {
 				retval = -EFAULT;
 				pr_err("irq free failed, irq_num = %d\n", fp_dev->irq_num);
 			}
+			mutex_unlock(&fp_dev->irq_lock);
 			break;
 
 #ifdef FP_ULTRA_QCOM
 		case FP_IOC_REQUEST_IPC:
 			pr_debug( "FP_IOC_REQUEST_IPC ======\n" );
+			mutex_lock(&fp_dev->irq_lock);
 			if (!fp_dev->fw_ipc.work_init) {
 				int ret = setup_ipc_irq(fp_dev);
 				if (ret < 0) {
 					retval = -EFAULT;
 					pr_err("setup_ipc_irq failed.\n");
-					break;
+				} else {
+					fp_dev->fw_ipc.irq_enabled = false;
+					fp_dev->ipc_irq_wake_enabled = false;
+					disable_irq(fp_dev->fw_ipc.irq);
 				}
-				fp_dev->fw_ipc.irq_enabled = false;
-				disable_irq(fp_dev->fw_ipc.irq);
 			} else {
 				retval = -EFAULT;
 				pr_err("fw_ipc thread already request.\n");
 			}
+			mutex_unlock(&fp_dev->irq_lock);
 			break;
 		case FP_IOC_FREE_IPC:
 			pr_debug( "FP_IOC_FREE_IPC ======\n" );
-			if (fp_dev->fw_ipc.work_init) {
-				free_ipc_irq(fp_dev);
-			} else {
+			if (free_ipc_irq(fp_dev)) {
 				retval = -EFAULT;
 				pr_err("fw_ipc thread is not request.\n");
 			}
@@ -859,19 +883,27 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		case QBT_ENABLE_IPC:
 			pr_debug( "QBT_ENABLE_IPC ======\n" );
-			if (!fp_dev->fw_ipc.irq_enabled) {
+			mutex_lock(&fp_dev->irq_lock);
+			if (fp_dev->fw_ipc.work_init && !fp_dev->fw_ipc.irq_enabled) {
 				enable_irq(fp_dev->fw_ipc.irq);
 				fp_dev->fw_ipc.irq_enabled = true;
 			}
+			mutex_unlock(&fp_dev->irq_lock);
 			break;
 
 		case QBT_DISABLE_IPC:
 			pr_debug( "QBT_DISABLE_IPC ======\n" );
-			if (fp_dev->fw_ipc.irq_enabled) {
+			mutex_lock(&fp_dev->irq_lock);
+			if (fp_dev->fw_ipc.work_init && fp_dev->fw_ipc.irq_enabled) {
+				if (fp_dev->ipc_irq_wake_enabled) {
+					disable_irq_wake(fp_dev->fw_ipc.irq);
+					fp_dev->ipc_irq_wake_enabled = false;
+				}
 				disable_irq(fp_dev->fw_ipc.irq);
 				fp_dev->fw_ipc.irq_enabled = false;
 				pr_debug("%s: QBT_DISABLE_IPC\n", __func__);
 			}
+			mutex_unlock(&fp_dev->irq_lock);
 			break;
 
 		case QBT_ACQUIRE_WAKELOCK:
@@ -1031,11 +1063,20 @@ static int fp_release(struct inode *inode, struct file *filp)
 
 	if (minor_no == MINOR_NUM_MIFP) {
 		pr_debug("Found MIFP\n" );
-		if (fp_dev->irq_request && fp_dev->irq_num) {
-			fp_disable_irq(fp_dev);
+		mutex_lock(&fp_dev->irq_lock);
+		if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
+			disable_irq_wake(fp_dev->irq_num);
+			fp_dev->irq_wake_enabled = false;
+		}
+		if (fp_dev->irq_request && fp_dev->irq_num > 0) {
+			if (fp_dev->irq_enabled) {
+				disable_irq(fp_dev->irq_num);
+				fp_dev->irq_enabled = 0;
+			}
 			free_irq(fp_dev->irq_num, fp_dev);
 			fp_dev->irq_request = false;
 		}
+		mutex_unlock(&fp_dev->irq_lock);
 #ifndef XIAOMI_DRM_INTERFACE_WA
 	if (fp_dev->screen_state_wq) {
 		cancel_delayed_work_sync(&fp_dev->screen_state_dw);
@@ -1052,9 +1093,7 @@ static int fp_release(struct inode *inode, struct file *filp)
 	else if (minor_no == MINOR_NUM_IPC) {
 		pr_debug("Found QBT_IPC\n");
 		atomic_inc(&fp_dev->ipc_available);
-		if (fp_dev->fw_ipc.work_init) {
-			free_ipc_irq(fp_dev);
-		}
+		free_ipc_irq(fp_dev);
 
 		if (atomic_read(&fp_dev->wakelock_acquired) != 0) {
 			pr_debug("Releasing wakelock\n");
@@ -1314,6 +1353,11 @@ static int fp_probe(struct platform_device *driver_device)
 	fp_dev->fp_netlink_enabled = 0;
 	fp_dev->fingerdown = 0;
 	fp_dev->irq_request = false;
+	fp_dev->irq_wake_enabled = false;
+#ifdef FP_ULTRA_QCOM
+	fp_dev->ipc_irq_wake_enabled = false;
+#endif
+	mutex_init(&fp_dev->irq_lock);
 	fp_dev->driver_device = driver_device;
 	fp_dev->intr2_side_config = 0;
 	fp_dev->reset_pin_enable = false;
@@ -1426,13 +1470,13 @@ static int fp_probe(struct platform_device *driver_device)
 		pr_err("fp wakeup source register failed\n");
 	}
 #ifndef CONFIG_SIDE_FINGERPRINT
-	if (device_may_wakeup(fp_dev->device)) {
-		pr_debug("device_may_wakeup\n");
-		disable_irq_wake(fp_dev->irq_num);
-	}
 	pr_debug("Is FOD project\n");
 #else
-	enable_irq_wake(fp_dev->irq_num);
+	mutex_lock(&fp_dev->irq_lock);
+	if (fp_dev->irq_num > 0 && !fp_dev->irq_wake_enabled &&
+	    !enable_irq_wake(fp_dev->irq_num))
+		fp_dev->irq_wake_enabled = true;
+	mutex_unlock(&fp_dev->irq_lock);
 	pr_debug("Is sidecap fingerprint project\n");
 #endif
 	status = sysfs_create_group(&fp_dev->driver_device->dev.kobj, &attribute_group);
@@ -1498,11 +1542,18 @@ static void fp_remove(struct platform_device *driver_device)
 	wakeup_source_unregister(fp_dev->wakesrc);
 	fp_dev->wakesrc = NULL;
 	/* make sure ops on existing fds can abort cleanly */
-	if (fp_dev->irq_num) {
-		free_irq(fp_dev->irq_num, fp_dev);
-		fp_dev->irq_enabled = 0;
-		fp_dev->irq_num = 0;
+	mutex_lock(&fp_dev->irq_lock);
+	if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
+		disable_irq_wake(fp_dev->irq_num);
+		fp_dev->irq_wake_enabled = false;
 	}
+	if (fp_dev->irq_request && fp_dev->irq_num > 0) {
+		free_irq(fp_dev->irq_num, fp_dev);
+		fp_dev->irq_request = false;
+	}
+	fp_dev->irq_enabled = 0;
+	fp_dev->irq_num = 0;
+	mutex_unlock(&fp_dev->irq_lock);
 	fp_dev->device_available = 0;
 
 #ifndef XIAOMI_DRM_INTERFACE_WA
@@ -1561,20 +1612,24 @@ static int fp_suspend(struct platform_device *pdev, pm_message_t state)
 {
 	struct fp_device *fp_dev = &fp;
 
+	mutex_lock(&fp_dev->irq_lock);
 #ifdef FP_ULTRA_QCOM
-	if (fp_dev->fw_ipc.work_init) {
-		if (fp_dev->fw_ipc.irq_enabled) {
-			enable_irq_wake(fp_dev->fw_ipc.irq);
+	if (fp_dev->fw_ipc.work_init && fp_dev->fw_ipc.irq_enabled &&
+	    !fp_dev->ipc_irq_wake_enabled && fp_dev->fw_ipc.irq > 0) {
+		if (!enable_irq_wake(fp_dev->fw_ipc.irq)) {
+			fp_dev->ipc_irq_wake_enabled = true;
 			pr_debug("enable IPC irq wake\n");
 		}
 	}
 #endif
-	if (fp_dev->irq_request) {
-		if (fp_dev->irq_enabled) {
-			enable_irq_wake(fp_dev->irq_num);
+	if (fp_dev->irq_request && fp_dev->irq_enabled &&
+	    !fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
+		if (!enable_irq_wake(fp_dev->irq_num)) {
+			fp_dev->irq_wake_enabled = true;
 			pr_debug("enable irq wake\n");
 		}
 	}
+	mutex_unlock(&fp_dev->irq_lock);
 
 	return 0;
 }
@@ -1583,20 +1638,21 @@ static int fp_resume(struct platform_device *pdev)
 {
 	struct fp_device *fp_dev = &fp;
 
+	mutex_lock(&fp_dev->irq_lock);
 #ifdef FP_ULTRA_QCOM
-	if (fp_dev->fw_ipc.work_init) {
-		if (fp_dev->fw_ipc.irq_enabled) {
-			disable_irq_wake(fp_dev->fw_ipc.irq);
-			pr_debug("disable IPC irq wake\n");
-		}
+	if (fp_dev->ipc_irq_wake_enabled && fp_dev->fw_ipc.irq > 0) {
+		disable_irq_wake(fp_dev->fw_ipc.irq);
+		fp_dev->ipc_irq_wake_enabled = false;
+		pr_debug("disable IPC irq wake\n");
 	}
 #endif
-	if (fp_dev->irq_request) {
-		if (fp_dev->irq_enabled) {
-			disable_irq_wake(fp_dev->irq_num);
-			pr_debug("disable irq wake\n");
-		}
+	if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
+		disable_irq_wake(fp_dev->irq_num);
+		fp_dev->irq_wake_enabled = false;
+		pr_debug("disable irq wake\n");
 	}
+	mutex_unlock(&fp_dev->irq_lock);
+
 	return 0;
 }
 

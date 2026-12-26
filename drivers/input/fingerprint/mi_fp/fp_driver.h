@@ -248,6 +248,8 @@ struct fp_device {
 	int irq_num;
 	int irq_enabled;
 	bool irq_request;
+	bool irq_wake_enabled;
+	struct mutex irq_lock;
 	struct fp_vreg vreg_3v3;
 	struct fp_vreg vreg_1v8;
 	struct fp_vreg vreg_gpio;
@@ -278,6 +280,7 @@ struct fp_device {
 	atomic_t	ipc_available;
 	atomic_t    wakelock_acquired;
 	struct fw_ipc_info	fw_ipc;
+	bool	ipc_irq_wake_enabled;
 	struct cdev qbt_ipc_cdev;
 	struct mutex	mutex;
 	struct mutex	ipc_events_mutex;

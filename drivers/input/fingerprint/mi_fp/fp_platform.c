@@ -405,24 +405,42 @@ void fp_release_stay_wake(struct fp_device *fp_dev)
 
 void fp_enable_irq(struct fp_device *fp_dev)
 {
+	mutex_lock(&fp_dev->irq_lock);
+	if (!fp_dev->irq_request) {
+		pr_debug("irq not requested\n");
+		mutex_unlock(&fp_dev->irq_lock);
+		return;
+	}
 	if (1 == fp_dev->irq_enabled) {
-		pr_debug( "irq already enabled\n");
+		pr_debug("irq already enabled\n");
 	} else {
 		enable_irq(fp_dev->irq_num);
 		fp_dev->irq_enabled = 1;
-		pr_debug( "enable irq!\n");
+		pr_debug("enable irq!\n");
 	}
+	mutex_unlock(&fp_dev->irq_lock);
 }
 
 void fp_disable_irq(struct fp_device *fp_dev)
 {
+	mutex_lock(&fp_dev->irq_lock);
+	if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
+		disable_irq_wake(fp_dev->irq_num);
+		fp_dev->irq_wake_enabled = false;
+	}
+	if (!fp_dev->irq_request) {
+		pr_debug("irq not requested\n");
+		mutex_unlock(&fp_dev->irq_lock);
+		return;
+	}
 	if (0 == fp_dev->irq_enabled) {
-		pr_debug( "irq already disabled\n");
+		pr_debug("irq already disabled\n");
 	} else {
 		disable_irq(fp_dev->irq_num);
 		fp_dev->irq_enabled = 0;
 		pr_debug("disable irq!\n");
 	}
+	mutex_unlock(&fp_dev->irq_lock);
 }
 
 void fp_kernel_key_input(struct fp_device *fp_dev, struct fp_key *fp_key)
