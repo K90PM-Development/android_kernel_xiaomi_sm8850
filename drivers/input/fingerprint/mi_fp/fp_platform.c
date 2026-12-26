@@ -42,7 +42,7 @@ int fp_parse_dts(struct fp_device *fp_dev)
 		}
 		fp_dev->irq_num = gpio_to_irq(fp_dev->irq_gpio);
 
-		if (fp_dev->pinctrl) {
+		if (!IS_ERR_OR_NULL(fp_dev->pinctrl)) {
 			fp_dev->pins_int_default =
 				pinctrl_lookup_state(fp_dev->pinctrl, DTS_PINCTL_IRQ_DEFAULT);
 			if (IS_ERR(fp_dev->pins_int_default)) {
@@ -98,7 +98,17 @@ int fp_parse_dts(struct fp_device *fp_dev)
 		fp_dev->fw_ipc.work_init = false;
 #endif
 		fp_dev->vreg_3v3.mRegulator = regulator_get(&fp_dev->driver_device->dev, DTS_VOlT_REGULATER_3V3);
+		if (IS_ERR(fp_dev->vreg_3v3.mRegulator)) {
+			pr_err("failed to get %s regulator: %ld\n",
+			       DTS_VOlT_REGULATER_3V3, PTR_ERR(fp_dev->vreg_3v3.mRegulator));
+			fp_dev->vreg_3v3.mRegulator = NULL;
+		}
 		fp_dev->vreg_1v8.mRegulator = regulator_get(&fp_dev->driver_device->dev, DTS_VOlT_REGULATER_1V8);
+		if (IS_ERR(fp_dev->vreg_1v8.mRegulator)) {
+			pr_err("failed to get %s regulator: %ld\n",
+			       DTS_VOlT_REGULATER_1V8, PTR_ERR(fp_dev->vreg_1v8.mRegulator));
+			fp_dev->vreg_1v8.mRegulator = NULL;
+		}
 		fp_dev->vreg_gpio.mPwrGpio = of_get_named_gpio(node, DTS_VOlT_REGULATER_GPIO, 0);
 	} else {
 		pr_debug("device node is null\n");
@@ -129,17 +139,24 @@ int fp_parse_dts(struct fp_device *fp_dev)
 			/* get whether the INTR2 pin needs the flag bit of fingerdown electrical */
 			if (of_find_property(node, DTS_INTR2_ELECTRICAL_CONFIG, NULL)) {
 				int count = of_property_count_u32_elems(node, DTS_INTR2_ELECTRICAL_CONFIG);
-				ret = of_property_read_u32_array(node, DTS_INTR2_ELECTRICAL_CONFIG, fp_dev->intr2_electrical_config, count);
-				pr_debug("intr2 electrical config flag = %d %d %d %d %d, ret = %d\n",
-					fp_dev->intr2_electrical_config[0], fp_dev->intr2_electrical_config[1], fp_dev->intr2_electrical_config[2],
-					fp_dev->intr2_electrical_config[3], fp_dev->intr2_electrical_config[4], ret);
+				if (count > 0 && count <= ARRAY_SIZE(fp_dev->intr2_electrical_config)) {
+					ret = of_property_read_u32_array(node, DTS_INTR2_ELECTRICAL_CONFIG,
+						fp_dev->intr2_electrical_config, count);
+					pr_debug("intr2 electrical config flag = %d %d %d %d %d, ret = %d\n",
+						fp_dev->intr2_electrical_config[0], fp_dev->intr2_electrical_config[1],
+						fp_dev->intr2_electrical_config[2], fp_dev->intr2_electrical_config[3],
+						fp_dev->intr2_electrical_config[4], ret);
+				} else {
+					pr_err("invalid %s element count: %d\n",
+					       DTS_INTR2_ELECTRICAL_CONFIG, count);
+				}
 			}
 
 			/* Intr2 config to AP side */
 			if (fp_dev->intr2_side_config == 1) {
 				fp_dev->intr2_AP_pin_enable = true;
 				/* Init Intr2 Pinctrl */
-				if (fp_dev->pinctrl) {
+				if (!IS_ERR_OR_NULL(fp_dev->pinctrl)) {
 					fp_dev->pins_intr2_high =
 						pinctrl_lookup_state(fp_dev->pinctrl, DTS_PINCTL_INTR2_HIGH);
 					if (IS_ERR(fp_dev->pins_intr2_high)) {
@@ -163,6 +180,8 @@ int fp_parse_dts(struct fp_device *fp_dev)
 						spin_lock_init(&fp_dev->intr2_events_lock);
 						pr_debug("intr2 AP is enable.\n");
 					}
+				} else {
+					fp_dev->intr2_AP_pin_enable = false;
 				}
 			}
 			/* Intr2 config to TIC side */
@@ -194,7 +213,7 @@ int fp_parse_dts(struct fp_device *fp_dev)
 		pr_debug("reset-pin is enable.\n");
 		fp_dev->reset_pin_enable = true;
 
-		if (fp_dev->pinctrl) {
+		if (!IS_ERR_OR_NULL(fp_dev->pinctrl)) {
 			fp_dev->pins_reset_high =
 				pinctrl_lookup_state(fp_dev->pinctrl, DTS_PINCTL_RESET_HIGH);
 			if (IS_ERR(fp_dev->pins_reset_high)) {
@@ -212,6 +231,8 @@ int fp_parse_dts(struct fp_device *fp_dev)
 			} else {
 				pinctrl_select_state(fp_dev->pinctrl, fp_dev->pins_reset_low);
 			}
+		} else {
+			fp_dev->reset_pin_enable = false;
 		}
 	} else {
 		pr_debug("reset-pin is not enable.\n");
