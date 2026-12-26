@@ -165,6 +165,7 @@ static void fp_register_panel_notifier_work(struct work_struct *work)
 	}
 
 	error = fp_check_panel(node);
+	of_node_put(node);
 	if (prim_panel) {
 		pr_info("success to get primary panel, retry times = %d",retry_count);
 		if (!cookie) {
