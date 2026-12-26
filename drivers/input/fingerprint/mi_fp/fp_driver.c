@@ -138,7 +138,10 @@ static void fp_screen_state_for_fingerprint_callback(enum panel_event_notifier_t
 				}
 				break;
 			case DRM_PANEL_EVENT_BLANK:
-				pr_debug("%s:DRM_PANEL_EVENT_BLANK\n", __func__);
+			case DRM_PANEL_EVENT_BLANK_LP:
+				pr_debug("%s:%s\n", __func__,
+					notification->notif_type == DRM_PANEL_EVENT_BLANK_LP ?
+					"DRM_PANEL_EVENT_BLANK_LP" : "DRM_PANEL_EVENT_BLANK");
 				if (fp_dev->device_available == 1) {
 					fp_dev->fb_black = 1;
 					fp_dev->wait_finger_down = true;
