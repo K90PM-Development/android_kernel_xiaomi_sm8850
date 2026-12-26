@@ -1,6 +1,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include "mtdoops.h"
+#include <linux/sched/task.h>
 
 struct PACK(mtdoops_header) first_mtdoops_header;
 struct bootmonitor_context boot_cxt;
@@ -19,6 +20,7 @@ module_param_string(boot_index, boot_index, 10, 0644);
 
 static int is_first_init = 1;
 static int recovery_flag = 0;
+static DEFINE_MUTEX(retry_thread_lock);
 static struct task_struct *retry_thread = NULL;
 
 /*add device for write log to oops partition*/
@@ -147,6 +149,11 @@ int get_bm_devices(void)
 	strcpy(str, bm_devices_name);
 	kill_final_newline(str);
 
+	if (!IS_ERR_OR_NULL(bdev_file)) {
+		bdev_fput(bdev_file);
+		bdev_file = NULL;
+	}
+
 	/* Get a handle on the device */
 	bdev_file = bdev_file_open_by_path(str, mode, THIS_MODULE, NULL);
 	MTN_PRINT_ERR("%s-%d:bm dev: str %s:%zu\n", __func__, __LINE__, str, strlen(str));
@@ -172,24 +179,40 @@ int get_bm_devices(void)
 		}
 		wait_for_device_probe();
 
+		if (!IS_ERR_OR_NULL(bdev_file)) {
+			bdev_fput(bdev_file);
+			bdev_file = NULL;
+		}
 		bdev_file = bdev_file_open_by_path(str, mode, THIS_MODULE, NULL);
 		MTN_PRINT_ERR("%s-%d:blkdev_get_by_dev end !\n", __func__, __LINE__);
 	}
 
 	/*recovery mode and first*/
 	if (is_first_init == 1 && recovery_flag == 1) {
+		struct task_struct *task;
+
+		if (IS_ERR(bdev_file))
+			bdev_file = NULL;
 		is_first_init = 0;
-		retry_thread = kthread_run(retry_add_device_thread_func, NULL, "block2mtd_retry");
+		task = kthread_create(retry_add_device_thread_func, NULL, "block2mtd_retry");
+		if (IS_ERR(task)) {
+			MTN_PRINT_ERR("%s-%d: kthread_create failed: %ld\n",
+				      __func__, __LINE__, PTR_ERR(task));
+			return PTR_ERR(task);
+		}
+		get_task_struct(task);
+		mutex_lock(&retry_thread_lock);
+		retry_thread = task;
+		mutex_unlock(&retry_thread_lock);
+		wake_up_process(task);
 		return 0;
 	}
 
 	if (IS_ERR(bdev_file)) {
 		MTN_PRINT_ERR("%s-%d: error: cannot open device %s\n",  __func__, __LINE__, str);
+		bdev_file = NULL;
 		return err;
 	}
-
-	/*dev wirte lock*/
-	mutex_init(&write_bm_mutex);
 
 	err = 0;
 	return err;
@@ -201,7 +224,7 @@ static int retry_add_device_thread_func(void* data) {
 	int retry_count = 2;
 
 	cxt = &boot_cxt;
-	while (retry_count > 0) {
+	while (retry_count > 0 && !kthread_should_stop()) {
 		if (!get_bm_devices()) {
 			MTN_PRINT_ERR("%s-%d: get device ok! retry_count is %d", __func__, __LINE__, retry_count);
 			/*get device fail*/
@@ -220,7 +243,12 @@ static int retry_add_device_thread_func(void* data) {
 		}
 		retry_count--;
 	}
-	kthread_stop(retry_thread);
+	mutex_lock(&retry_thread_lock);
+	if (retry_thread == current) {
+		retry_thread = NULL;
+		put_task_struct(current);
+	}
+	mutex_unlock(&retry_thread_lock);
 	return 0;
 }
 
@@ -701,11 +729,27 @@ static int mtd_sim_init(void)
     if (ret) {
         MTN_PRINT_ERR("mtd0: Failed to register misc device.\n");
         vfree(mtd_buffer);
+        mtd_buffer = NULL;
         return ret;
     }
 
     MTN_PRINT_INFO("mtd0: Initialized 16MB simulated MTD device.\n");
     return 0;
+}
+
+static void mtdoops_stop_retry_thread(void)
+{
+	struct task_struct *task;
+
+	mutex_lock(&retry_thread_lock);
+	task = retry_thread;
+	retry_thread = NULL;
+	mutex_unlock(&retry_thread_lock);
+
+	if (task) {
+		kthread_stop(task);
+		put_task_struct(task);
+	}
 }
 
 /*mtdoops init*/
@@ -720,6 +764,8 @@ static int __init mtdoops_init(void)
 	}
 
 	cxt = &boot_cxt;
+	mutex_init(&write_bm_mutex);
+
 	/*for restart and power off*/
 	cxt->reboot_nb.notifier_call = mtdoops_reboot_nb_handle;
 	cxt->reboot_nb.priority = INT_MIN;
@@ -734,32 +780,33 @@ static int __init mtdoops_init(void)
 	raw_notifier_chain_register(&pwrkey_irq_notifier_list,
 			&cxt->pwrkey_long_press_nb);
 
-	if (get_bm_devices()) {
+	ret = get_bm_devices();
+	if (ret) {
 		MTN_PRINT_ERR("%s get_bm_devices fail\n", __func__);
-		return 0;
+		goto err_unreg_notifiers;
 	}
 	cxt->pmsg_buf = vzalloc(PARTITION_PMSG_SIZE);
 	if (!cxt->pmsg_buf) {
 		MTN_PRINT_ERR("%s-%d:cxt->pmsg_buf vzalloc fail\n", __func__, __LINE__);
-		return 0;
+		ret = -ENOMEM;
+		goto err_stop_retry;
 	}
 	cxt->dmesg_buf = vzalloc(PARTITION_KMSG_SIZE);
 	if (!cxt->dmesg_buf) {
-		MTN_PRINT_ERR("%s-%d:cxt->pmsg_buf vzalloc fail\n", __func__, __LINE__);
-		if(cxt->pmsg_buf)
-			vfree(cxt->pmsg_buf);
-		return 0;
+		MTN_PRINT_ERR("%s-%d:cxt->dmesg_buf vzalloc fail\n", __func__, __LINE__);
+		ret = -ENOMEM;
+		goto err_free_pmsg;
 	}
 	ret = platform_driver_register(&boot_monitor_driver);
 	if (ret != 0) {
 		MTN_PRINT_ERR("%s-%d:platform_driver_register fail\n", __func__, __LINE__);
-		return 0;
+		goto err_free_dmesg;
 	}
 
 	ret = mtd_sim_init();
 	if (ret != 0) {
 		MTN_PRINT_ERR("%s-%d:mtd_sim_init fail\n", __func__, __LINE__);
-		return 0;
+		goto err_unreg_driver;
 	}
 
 	if (IS_ERR(bdev_file) || bdev_file == NULL) {
@@ -772,6 +819,27 @@ static int __init mtdoops_init(void)
 		}
 	}
 	return 0;
+
+err_unreg_driver:
+	platform_driver_unregister(&boot_monitor_driver);
+err_free_dmesg:
+	vfree(cxt->dmesg_buf);
+	cxt->dmesg_buf = NULL;
+err_free_pmsg:
+	vfree(cxt->pmsg_buf);
+	cxt->pmsg_buf = NULL;
+err_stop_retry:
+	mtdoops_stop_retry_thread();
+	if (!IS_ERR_OR_NULL(bdev_file)) {
+		bdev_fput(bdev_file);
+		bdev_file = NULL;
+	}
+err_unreg_notifiers:
+	atomic_notifier_chain_unregister(&panic_notifier_list, &cxt->panic_nb);
+	unregister_reboot_notifier(&cxt->reboot_nb);
+	raw_notifier_chain_unregister(&pwrkey_irq_notifier_list, &cxt->pwrkey_long_press_nb);
+	mutex_destroy(&write_bm_mutex);
+	return ret;
 }
 
 static void __exit mtdoops_exit(void)
@@ -779,17 +847,29 @@ static void __exit mtdoops_exit(void)
 	struct bootmonitor_context *cxt;
 	cxt = &boot_cxt;
 	MTN_PRINT_INFO("%s exit\n", __func__);
-	if(cxt->pmsg_buf)
-		vfree(cxt->pmsg_buf);
-	if(cxt->dmesg_buf)
-		vfree(cxt->dmesg_buf);
-
-	misc_deregister(&mtd_misc);
-	vfree(mtd_buffer);
+	mtdoops_stop_retry_thread();
 	atomic_notifier_chain_unregister(&panic_notifier_list, &cxt->panic_nb);
 	unregister_reboot_notifier(&cxt->reboot_nb);
 	raw_notifier_chain_unregister(&pwrkey_irq_notifier_list, &cxt->pwrkey_long_press_nb);
 	platform_driver_unregister(&boot_monitor_driver);
+	misc_deregister(&mtd_misc);
+	if (cxt->pmsg_buf) {
+		vfree(cxt->pmsg_buf);
+		cxt->pmsg_buf = NULL;
+	}
+	if (cxt->dmesg_buf) {
+		vfree(cxt->dmesg_buf);
+		cxt->dmesg_buf = NULL;
+	}
+	if (mtd_buffer) {
+		vfree(mtd_buffer);
+		mtd_buffer = NULL;
+	}
+	if (!IS_ERR_OR_NULL(bdev_file)) {
+		bdev_fput(bdev_file);
+		bdev_file = NULL;
+	}
+	mutex_destroy(&write_bm_mutex);
 }
 
 module_init(mtdoops_init);
