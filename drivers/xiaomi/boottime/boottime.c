@@ -486,7 +486,10 @@ static int mt_bootprof_show(struct seq_file *m, void *v)
 		   msec_high(timestamp_on), msec_low(timestamp_on),
 		   msec_high(BOOTPROF_THRESHOLD));
 
+	spin_lock(&bootprof_lock);
 	for (i = 0; i < log_count; i++) {
+		if (!bootprof[i / LOGS_PER_BUF])
+			continue;
 		p = &bootprof[i / LOGS_PER_BUF][i % LOGS_PER_BUF];
 		if (!p->comm_event)
 			continue;
@@ -497,6 +500,7 @@ static int mt_bootprof_show(struct seq_file *m, void *v)
 			   p->pid, p->comm_event,
 			   p->comm_event + TASK_COMM_LEN);
 	}
+	spin_unlock(&bootprof_lock);
 
 	seq_printf(m, "%10lld.%06ld : OFF\n",
 		   msec_high(timestamp_off), msec_low(timestamp_off));
@@ -555,22 +559,25 @@ static void __exit bootprof_exit(void)
 	struct log_t *p = NULL;
 	unsigned int i;
 
+	remove_proc_entry("bootprof", NULL);
 	tp_deinit();
 
-	if (log_count > 0) {
-		spin_lock(&bootprof_lock);
-		enabled = 0;
-		for (i = 0; i < log_count; i++) {
-			p = &bootprof[i / LOGS_PER_BUF][i % LOGS_PER_BUF];
-			kfree(p->comm_event);
-		}
-
-		for (i = 0; i < ((log_count / LOGS_PER_BUF) + 1); i++)
-			kfree(bootprof[i]);
-
-		spin_unlock(&bootprof_lock);
+	spin_lock(&bootprof_lock);
+	enabled = 0;
+	for (i = 0; i < log_count; i++) {
+		if (!bootprof[i / LOGS_PER_BUF])
+			continue;
+		p = &bootprof[i / LOGS_PER_BUF][i % LOGS_PER_BUF];
+		kfree(p->comm_event);
+		p->comm_event = NULL;
 	}
-	remove_proc_entry("bootprof", NULL);
+
+	for (i = 0; i < BUF_COUNT; i++) {
+		kfree(bootprof[i]);
+		bootprof[i] = NULL;
+	}
+	log_count = 0;
+	spin_unlock(&bootprof_lock);
 	pr_info("bootprof module exit.\n");
 }
 
