@@ -1,14 +1,15 @@
 #ifndef _MCA_HARDWARE_HW_PATH_CONTROL_H_
 #define _MCA_HARDWARE_HW_PATH_CONTROL_H_
 
+#include <linux/bits.h>
 #include <linux/types.h>
 
 typedef enum {
-	PATH_CONTROL_USB = 0,
-	PATH_CONTROL_WLS,
-	PATH_CONTROL_WLS_REV,
-	PATH_CONTROL_OTG,
-	PATH_CONTROL_VDD,
+	PATH_CONTROL_USB = BIT(0),
+	PATH_CONTROL_WLS = BIT(1),
+	PATH_CONTROL_WLS_REV = BIT(2),
+	PATH_CONTROL_OTG = BIT(3),
+	PATH_CONTROL_VDD = BIT(4),
 } CONTROL_SRC;
 
 enum mca_otg_enable_sts {
