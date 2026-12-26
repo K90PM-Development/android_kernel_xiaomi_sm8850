@@ -940,9 +940,6 @@ static int fp_open(struct inode *inode, struct file *filp)
 	struct fp_device *fp_dev = NULL;
 	int status = -ENXIO;
 	int minor_no = -1;
-#ifdef FP_ULTRA_QCOM
-	int rc = 0;
-#endif
 
 	FUNC_ENTRY();
 
@@ -993,13 +990,13 @@ static int fp_open(struct inode *inode, struct file *filp)
 		fp_dev = container_of(inode->i_cdev,
 				struct fp_device, qbt_ipc_cdev);
 
-		filp->private_data = fp_dev;
-		status = 0;
-
 		/* disallowing concurrent opens */
 		if (!atomic_dec_and_test(&fp_dev->ipc_available)) {
 			atomic_inc(&fp_dev->ipc_available);
-			rc = -EBUSY;
+			status = -EBUSY;
+		} else {
+			filp->private_data = fp_dev;
+			status = 0;
 		}
 	}
 #endif
