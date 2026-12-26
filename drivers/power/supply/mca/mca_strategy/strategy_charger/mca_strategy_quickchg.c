@@ -2107,11 +2107,11 @@ static bool mca_quick_charge_check_chg_done(struct mca_quick_charge_info *info)
 	mca_quick_charge_update_vbat(info);
 
 	if (info->batt_type <= MCA_BATTERY_TYPE_SINGLE_NUM_MAX)
-		return (info->proc_data.vbat[FG_IC_MASTER] <
+		return (info->proc_data.vbat[FG_IC_MASTER] >=
 			info->recharge_vbat);
 
-	return ((info->proc_data.vbat[FG_IC_MASTER] < info->recharge_vbat) &&
-		(info->proc_data.vbat[FG_IC_SLAVE] < info->recharge_vbat));
+	return ((info->proc_data.vbat[FG_IC_MASTER] >= info->recharge_vbat) ||
+		(info->proc_data.vbat[FG_IC_SLAVE] >= info->recharge_vbat));
 }
 
 static void
