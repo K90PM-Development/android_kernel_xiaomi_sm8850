@@ -378,29 +378,43 @@ void fp_hw_reset_delay(struct fp_device *fp_dev, u_int32_t rst_low_delay, u_int3
 
 void fp_acquire_stay_wake_time_ms(struct fp_device *fp_dev, unsigned int msec)
 {
-	if (fp_dev->wakesrc == NULL) {
-		pr_err("fp wakeup source time is NULL\n");
+	if (fp_dev->irq_wakesrc == NULL) {
+		pr_err("fp irq wakeup source is NULL\n");
 		return;
 	}
-	__pm_wakeup_event(fp_dev->wakesrc, msec);
+	__pm_wakeup_event(fp_dev->irq_wakesrc, msec);
 }
 
 void fp_acquire_stay_wake(struct fp_device *fp_dev)
 {
+	unsigned long flags;
+
 	if (fp_dev->wakesrc == NULL) {
 		pr_err("fp wakeup source is NULL\n");
 		return;
 	}
-	__pm_stay_awake(fp_dev->wakesrc);
+	spin_lock_irqsave(&fp_dev->wakesrc_lock, flags);
+	if (!fp_dev->wakesrc_held) {
+		__pm_stay_awake(fp_dev->wakesrc);
+		fp_dev->wakesrc_held = true;
+	}
+	spin_unlock_irqrestore(&fp_dev->wakesrc_lock, flags);
 }
 
 void fp_release_stay_wake(struct fp_device *fp_dev)
 {
+	unsigned long flags;
+
 	if (fp_dev->wakesrc == NULL) {
 		pr_err("fp wakeup source is NULL\n");
 		return;
 	}
-	__pm_relax(fp_dev->wakesrc);
+	spin_lock_irqsave(&fp_dev->wakesrc_lock, flags);
+	if (fp_dev->wakesrc_held) {
+		__pm_relax(fp_dev->wakesrc);
+		fp_dev->wakesrc_held = false;
+	}
+	spin_unlock_irqrestore(&fp_dev->wakesrc_lock, flags);
 }
 
 void fp_enable_irq(struct fp_device *fp_dev)

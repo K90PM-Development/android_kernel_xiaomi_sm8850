@@ -231,6 +231,7 @@ static int get_events_fifo_len_locked(
 static irqreturn_t qbt_ipc_irq_handler(int irq, void *dev_id)
 {
 	struct fp_device *fp_dev = (struct fp_device *)dev_id;
+	unsigned long flags;
 
 	if (!fp_dev) {
 		pr_err("NULL pointer passed\n");
@@ -257,8 +258,13 @@ static irqreturn_t qbt_ipc_irq_handler(int irq, void *dev_id)
 		}
 	}
 
-	fp_acquire_stay_wake(fp_dev);
+	spin_lock_irqsave(&fp_dev->wakesrc_lock, flags);
+	if (fp_dev->ipc_wakesrc && !fp_dev->ipc_wakesrc_held) {
+		__pm_stay_awake(fp_dev->ipc_wakesrc);
+		fp_dev->ipc_wakesrc_held = true;
+	}
 	schedule_work(&fp_dev->fw_ipc.work);
+	spin_unlock_irqrestore(&fp_dev->wakesrc_lock, flags);
 
 	return IRQ_HANDLED;
 }
@@ -267,6 +273,7 @@ static void qbt_irq_report_event(struct work_struct *work)
 {
 	struct fp_device *fp_dev;
 	struct ipc_event fw_ev_des;
+	unsigned long flags;
 
 	if (!work) {
 		pr_err("NULL pointer passed\n");
@@ -285,7 +292,12 @@ static void qbt_irq_report_event(struct work_struct *work)
 	}
 	mutex_unlock(&fp_dev->ipc_events_mutex);
 	wake_up_interruptible(&fp_dev->read_wait_queue_ipc);
-	fp_release_stay_wake(fp_dev);
+	spin_lock_irqsave(&fp_dev->wakesrc_lock, flags);
+	if (fp_dev->ipc_wakesrc && fp_dev->ipc_wakesrc_held) {
+		__pm_relax(fp_dev->ipc_wakesrc);
+		fp_dev->ipc_wakesrc_held = false;
+	}
+	spin_unlock_irqrestore(&fp_dev->wakesrc_lock, flags);
 }
 
 static int enable_intr2_report(struct fp_device *fp_dev)
@@ -908,21 +920,23 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		case QBT_ACQUIRE_WAKELOCK:
 			pr_debug( "QBT_ACQUIRE_WAKELOCK ======\n" );
-			if (atomic_read(&fp_dev->wakelock_acquired) == 0) {
+			mutex_lock(&fp_dev->mutex);
+			if (atomic_inc_return(&fp_dev->wakelock_acquired) == 1) {
 				pr_debug("Acquiring wakelock\n");
 				fp_acquire_stay_wake(fp_dev);
 			}
-			atomic_inc(&fp_dev->wakelock_acquired);
+			mutex_unlock(&fp_dev->mutex);
 			break;
 
 		case QBT_RELEASE_WAKELOCK:
 			pr_debug( "QBT_RELEASE_WAKELOCK ======\n" );
-			if (atomic_read(&fp_dev->wakelock_acquired) == 0)
-				break;
-			if (atomic_dec_and_test(&fp_dev->wakelock_acquired)) {
+			mutex_lock(&fp_dev->mutex);
+			if (atomic_read(&fp_dev->wakelock_acquired) > 0 &&
+			    atomic_dec_and_test(&fp_dev->wakelock_acquired)) {
 				pr_debug("Releasing wakelock\n");
 				fp_release_stay_wake(fp_dev);
 			}
+			mutex_unlock(&fp_dev->mutex);
 			break;
 #endif
 
@@ -1095,11 +1109,13 @@ static int fp_release(struct inode *inode, struct file *filp)
 		atomic_inc(&fp_dev->ipc_available);
 		free_ipc_irq(fp_dev);
 
+		mutex_lock(&fp_dev->mutex);
 		if (atomic_read(&fp_dev->wakelock_acquired) != 0) {
 			pr_debug("Releasing wakelock\n");
-			pm_relax(fp_dev->device);
+			fp_release_stay_wake(fp_dev);
 			atomic_set(&fp_dev->wakelock_acquired, 0);
 		}
+		mutex_unlock(&fp_dev->mutex);
 	}
 #endif
 	else {
@@ -1358,6 +1374,11 @@ static int fp_probe(struct platform_device *driver_device)
 	fp_dev->ipc_irq_wake_enabled = false;
 #endif
 	mutex_init(&fp_dev->irq_lock);
+	spin_lock_init(&fp_dev->wakesrc_lock);
+	fp_dev->wakesrc_held = false;
+#ifdef FP_ULTRA_QCOM
+	fp_dev->ipc_wakesrc_held = false;
+#endif
 	fp_dev->driver_device = driver_device;
 	fp_dev->intr2_side_config = 0;
 	fp_dev->reset_pin_enable = false;
@@ -1464,11 +1485,21 @@ static int fp_probe(struct platform_device *driver_device)
 		goto err_netlink;
 	}
 	fp_dev->fp_netlink_enabled = 1;
-	/* register fp wakeup source */
+	/* register fp wakeup sources */
 	fp_dev->wakesrc = wakeup_source_register(&fp_dev->driver_device->dev, "fp_wakesrc");
 	if (fp_dev->wakesrc == NULL) {
 		pr_err("fp wakeup source register failed\n");
 	}
+	fp_dev->irq_wakesrc = wakeup_source_register(&fp_dev->driver_device->dev, "fp_irq_wakesrc");
+	if (fp_dev->irq_wakesrc == NULL) {
+		pr_err("fp irq wakeup source register failed\n");
+	}
+#ifdef FP_ULTRA_QCOM
+	fp_dev->ipc_wakesrc = wakeup_source_register(&fp_dev->driver_device->dev, "fp_ipc_wakesrc");
+	if (fp_dev->ipc_wakesrc == NULL) {
+		pr_err("fp ipc wakeup source register failed\n");
+	}
+#endif
 #ifndef CONFIG_SIDE_FINGERPRINT
 	pr_debug("Is FOD project\n");
 #else
@@ -1538,9 +1569,6 @@ static void fp_remove(struct platform_device *driver_device)
 {
 	struct fp_device *fp_dev = &fp;
 	FUNC_ENTRY();
-	/* unregister fp wakeup source */
-	wakeup_source_unregister(fp_dev->wakesrc);
-	fp_dev->wakesrc = NULL;
 	/* make sure ops on existing fds can abort cleanly */
 	mutex_lock(&fp_dev->irq_lock);
 	if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
@@ -1554,6 +1582,18 @@ static void fp_remove(struct platform_device *driver_device)
 	fp_dev->irq_enabled = 0;
 	fp_dev->irq_num = 0;
 	mutex_unlock(&fp_dev->irq_lock);
+#ifdef FP_ULTRA_QCOM
+	free_ipc_irq(fp_dev);
+#endif
+	/* unregister fp wakeup sources after IRQs stop */
+	wakeup_source_unregister(fp_dev->wakesrc);
+	fp_dev->wakesrc = NULL;
+	wakeup_source_unregister(fp_dev->irq_wakesrc);
+	fp_dev->irq_wakesrc = NULL;
+#ifdef FP_ULTRA_QCOM
+	wakeup_source_unregister(fp_dev->ipc_wakesrc);
+	fp_dev->ipc_wakesrc = NULL;
+#endif
 	fp_dev->device_available = 0;
 
 #ifndef XIAOMI_DRM_INTERFACE_WA

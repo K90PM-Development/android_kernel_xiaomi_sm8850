@@ -218,6 +218,9 @@ struct fp_device {
 
 	struct workqueue_struct *screen_state_wq;
 	struct wakeup_source *wakesrc;
+	struct wakeup_source *irq_wakesrc;
+	spinlock_t wakesrc_lock;
+	bool wakesrc_held;
 	struct delayed_work screen_state_dw;
 	struct input_dev *input;
 	struct notifier_block notifier;
@@ -279,6 +282,8 @@ struct fp_device {
 #ifdef FP_ULTRA_QCOM
 	atomic_t	ipc_available;
 	atomic_t    wakelock_acquired;
+	struct wakeup_source *ipc_wakesrc;
+	bool	ipc_wakesrc_held;
 	struct fw_ipc_info	fw_ipc;
 	bool	ipc_irq_wake_enabled;
 	struct cdev qbt_ipc_cdev;
