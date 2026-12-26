@@ -1281,7 +1281,7 @@ void fp_free_input_device(void)
 	struct fp_device *fp_dev = &fp;
 
 	if (fp_dev->input != NULL) {
-		input_free_device(fp_dev->input);
+		input_unregister_device(fp_dev->input);
 		fp_dev->input = NULL;
 	}
 }
