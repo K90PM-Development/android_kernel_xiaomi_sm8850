@@ -29,6 +29,7 @@
 #include <linux/printk.h>
 #include <linux/spinlock.h>
 #include <linux/reboot.h>
+#include <linux/mutex.h>
 #include <linux/types.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -69,6 +70,7 @@ struct ChargerPartition {
 
 	charger_partition_info_2 info_2;
 };
+static DEFINE_MUTEX(cp_rw_lock);
 static struct ChargerPartition *charger_partition;
 static void *rw_buf;
 
@@ -180,27 +182,38 @@ int charger_partition_alloc(u8 charger_partition_host_type,
 {
 	int ret = 0;
 
-	if (!charger_partition->is_charger_partition_rdy) {
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition || !charger_partition->is_charger_partition_rdy) {
 		mca_log_err("charger partition not rdy, can't do rw!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (charger_partition_host_type >= CHARGER_PARTITION_HOST_LAST) {
 		mca_log_err("charger_partition_host_type not support!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (charger_partition_info_type >= CHARGER_PARTITION_INFO_LAST) {
 		mca_log_err("charger_partition_info_type not support!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (size >= CHARGER_PARTITION_RWSIZE) {
 		mca_log_err("read %u size not support!", size);
-		return -1;
+		ret = -1;
+		goto out;
+	}
+	if (rw_buf) {
+		mca_log_err("rw_buf already allocated!\n");
+		ret = -EBUSY;
+		goto out;
 	}
 
 	rw_buf = kzalloc(CHARGER_PARTITION_RWSIZE, GFP_KERNEL);
 	if (!rw_buf) {
 		mca_log_err("malloc buf error!\n");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 
 	/* check if avaliable */
@@ -211,12 +224,16 @@ int charger_partition_alloc(u8 charger_partition_host_type,
 	if (ret) {
 		mca_log_err("charger read error %d\n", ret);
 		kfree(rw_buf);
-		return -1;
+		rw_buf = NULL;
+		ret = -1;
+		goto out;
 	}
 	if (0 == ((charger_partition_header *)rw_buf)->avaliable) {
 		mca_log_err("not avaliable, can't do rw now!\n");
 		kfree(rw_buf);
-		return -1;
+		rw_buf = NULL;
+		ret = -1;
+		goto out;
 	}
 	((charger_partition_header *)rw_buf)->avaliable = 0;
 	ret = charger_scsi_write_partition(
@@ -226,9 +243,13 @@ int charger_partition_alloc(u8 charger_partition_host_type,
 	if (ret) {
 		mca_log_err("charger write error %d\n", ret);
 		kfree(rw_buf);
-		return -1;
+		rw_buf = NULL;
+		ret = -1;
+		goto out;
 	}
 
+out:
+	mutex_unlock(&cp_rw_lock);
 	return ret;
 }
 EXPORT_SYMBOL(charger_partition_alloc);
@@ -238,21 +259,31 @@ int charger_partition_dealloc(u8 charger_partition_host_type,
 {
 	int ret = 0;
 
-	if (!charger_partition->is_charger_partition_rdy) {
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition || !charger_partition->is_charger_partition_rdy) {
 		mca_log_err("charger partition not rdy, can't do rw!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (charger_partition_host_type >= CHARGER_PARTITION_HOST_LAST) {
 		mca_log_err("charger_partition_host_type not support!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (charger_partition_info_type >= CHARGER_PARTITION_INFO_LAST) {
 		mca_log_err("charger_partition_info_type not support!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (size >= CHARGER_PARTITION_RWSIZE) {
 		mca_log_err("read %u size not support!", size);
-		return -1;
+		ret = -1;
+		goto out;
+	}
+	if (!rw_buf) {
+		mca_log_err("rw_buf null, cannot dealloc!\n");
+		ret = -1;
+		goto out;
 	}
 
 	memset(rw_buf, 0, CHARGER_PARTITION_RWSIZE);
@@ -262,8 +293,8 @@ int charger_partition_dealloc(u8 charger_partition_host_type,
 		CHARGER_PARTITION_RWSIZE / PART_BLOCK_SIZE);
 	if (ret) {
 		mca_log_err("charger read error %d\n", ret);
-		kfree(rw_buf);
-		return -1;
+		ret = -1;
+		goto free_buf;
 	}
 	((charger_partition_header *)rw_buf)->avaliable = 1;
 	ret = charger_scsi_write_partition(
@@ -272,11 +303,14 @@ int charger_partition_dealloc(u8 charger_partition_host_type,
 		CHARGER_PARTITION_RWSIZE / PART_BLOCK_SIZE);
 	if (ret) {
 		mca_log_err("charger write error %d\n", ret);
-		kfree(rw_buf);
-		return -1;
+		ret = -1;
 	}
 
+free_buf:
 	kfree(rw_buf);
+	rw_buf = NULL;
+out:
+	mutex_unlock(&cp_rw_lock);
 	return ret;
 }
 EXPORT_SYMBOL(charger_partition_dealloc);
@@ -285,26 +319,28 @@ void *charger_partition_read(u8 charger_partition_host_type,
 			     u8 charger_partition_info_type, uint32_t size)
 {
 	int ret = 0;
+	void *buf = NULL;
 
-	if (!charger_partition->is_charger_partition_rdy) {
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition || !charger_partition->is_charger_partition_rdy) {
 		mca_log_err("charger partition not rdy, can't do read!");
-		return NULL;
+		goto out;
 	}
 	if (!rw_buf) {
 		mca_log_err("rw_buf null, please alloc first!");
-		return NULL;
+		goto out;
 	}
 	if (charger_partition_host_type >= CHARGER_PARTITION_HOST_LAST) {
 		mca_log_err("charger_partition_host_type not support!");
-		return NULL;
+		goto out;
 	}
 	if (charger_partition_info_type >= CHARGER_PARTITION_INFO_LAST) {
 		mca_log_err("charger_partition_info_type not support!");
-		return NULL;
+		goto out;
 	}
 	if (size >= CHARGER_PARTITION_RWSIZE) {
 		mca_log_err("read %u size not support!", size);
-		return NULL;
+		goto out;
 	}
 
 	memset(rw_buf, 0, CHARGER_PARTITION_RWSIZE);
@@ -314,9 +350,13 @@ void *charger_partition_read(u8 charger_partition_host_type,
 		CHARGER_PARTITION_RWSIZE / PART_BLOCK_SIZE);
 	if (ret) {
 		mca_log_err("charger read error %d\n", ret);
-		return NULL;
+		goto out;
 	}
-	return rw_buf;
+	buf = rw_buf;
+
+out:
+	mutex_unlock(&cp_rw_lock);
+	return buf;
 }
 EXPORT_SYMBOL(charger_partition_read);
 
@@ -326,25 +366,36 @@ int charger_partition_write(u8 charger_partition_host_type,
 {
 	int ret = 0;
 
-	if (!charger_partition->is_charger_partition_rdy) {
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition || !charger_partition->is_charger_partition_rdy) {
 		mca_log_err("charger partition not rdy, can't do read!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (!rw_buf) {
 		mca_log_err("rw_buf null, please alloc first!");
-		return -1;
+		ret = -1;
+		goto out;
+	}
+	if (!buf) {
+		mca_log_err("write buf null!");
+		ret = -1;
+		goto out;
 	}
 	if (charger_partition_host_type >= CHARGER_PARTITION_HOST_LAST) {
 		mca_log_err("charger_partition_host_type not support!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (charger_partition_info_type >= CHARGER_PARTITION_INFO_LAST) {
 		mca_log_err("charger_partition_info_type not support!");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	if (size >= CHARGER_PARTITION_RWSIZE) {
 		mca_log_err("read %u size not support!", size);
-		return -1;
+		ret = -1;
+		goto out;
 	}
 
 	memset(rw_buf, 0, CHARGER_PARTITION_RWSIZE);
@@ -354,7 +405,8 @@ int charger_partition_write(u8 charger_partition_host_type,
 		CHARGER_PARTITION_RWSIZE / PART_BLOCK_SIZE);
 	if (ret) {
 		mca_log_err("charger read error %d\n", ret);
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	memcpy(rw_buf, buf, size);
 
@@ -364,21 +416,30 @@ int charger_partition_write(u8 charger_partition_host_type,
 		CHARGER_PARTITION_RWSIZE / PART_BLOCK_SIZE);
 	if (ret) {
 		mca_log_err("charger write error %d\n", ret);
-		return -1;
+		ret = -1;
 	}
 
+out:
+	mutex_unlock(&cp_rw_lock);
 	return ret;
 }
 EXPORT_SYMBOL(charger_partition_write);
 
 int charger_partition_get_eu_model(bool *is_eu_model)
 {
+	int ret = 0;
+
+	mutex_lock(&cp_rw_lock);
 	if (!charger_partition) {
 		mca_log_err("charger_partition init error\n");
-		return -1;
+		ret = -1;
+		goto out;
 	}
 	*is_eu_model = charger_partition->is_eu_model;
-	return 0;
+
+out:
+	mutex_unlock(&cp_rw_lock);
+	return ret;
 }
 EXPORT_SYMBOL(charger_partition_get_eu_model);
 
@@ -516,10 +577,13 @@ int charger_partition_get_mishow(bool *mishow)
 {
 	charger_partition_info_1 info_1 = { 0 };
 
+	mutex_lock(&cp_rw_lock);
 	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
 		mca_log_err("charger_partition init error\n");
 		return -1;
 	}
+	mutex_unlock(&cp_rw_lock);
 
 	(void)charger_partition_read_info_1(&info_1);
 	*mishow = !!info_1.mishow;
@@ -933,6 +997,7 @@ static int charger_partition_get_info_2(void)
 {
 	int ret = 0;
 	charger_partition_info_2 *info_2 = NULL;
+	u8 eu_mode;
 
 	ret = charger_partition_alloc(CHARGER_PARTITION_HOST_KERNEL,
 				      CHARGER_PARTITION_INFO_2,
@@ -956,20 +1021,27 @@ static int charger_partition_get_info_2(void)
 		}
 		return -1;
 	}
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		(void)charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL,
+						CHARGER_PARTITION_INFO_2,
+						sizeof(charger_partition_info_2));
+		return -1;
+	}
 	charger_partition->info_2 = *info_2;
-	charger_partition->is_eu_model = info_2->eu_mode;
-	mca_log_err(" ret: %d, info_2->eu_mode: %u\n", ret, info_2->eu_mode);
+	eu_mode = info_2->eu_mode;
+	charger_partition->is_eu_model = eu_mode;
+	mutex_unlock(&cp_rw_lock);
+	mca_log_err(" ret: %d, info_2->eu_mode: %u\n", ret, eu_mode);
 
-	if (info_2->eu_mode == 1) {
+	if (eu_mode == 1) {
 		mca_strategy_func_process(STRATEGY_FUNC_TYPE_FG,
-					  MCA_EVENT_IS_EU_MODEL,
-					  info_2->eu_mode);
+					  MCA_EVENT_IS_EU_MODEL, eu_mode);
 		mca_strategy_func_process(STRATEGY_FUNC_TYPE_BUCK_CHARGE,
-					  MCA_EVENT_IS_EU_MODEL,
-					  info_2->eu_mode);
+					  MCA_EVENT_IS_EU_MODEL, eu_mode);
 		mca_strategy_func_process(STRATEGY_FUNC_TYPE_QUICK_CHARGE,
-					  MCA_EVENT_IS_EU_MODEL,
-					  info_2->eu_mode);
+					  MCA_EVENT_IS_EU_MODEL, eu_mode);
 	}
 
 	ret = charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL,
@@ -985,6 +1057,15 @@ static int charger_partition_get_info_2(void)
 static int charger_partition_set_info_2(void)
 {
 	int ret = 0;
+	charger_partition_info_2 info_2;
+
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
+	info_2 = charger_partition->info_2;
+	mutex_unlock(&cp_rw_lock);
 
 	ret = charger_partition_alloc(CHARGER_PARTITION_HOST_KERNEL,
 				      CHARGER_PARTITION_INFO_2,
@@ -995,8 +1076,7 @@ static int charger_partition_set_info_2(void)
 	}
 
 	ret = charger_partition_write(CHARGER_PARTITION_HOST_KERNEL,
-				      CHARGER_PARTITION_INFO_2,
-				      (void *)&charger_partition->info_2,
+				      CHARGER_PARTITION_INFO_2, (void *)&info_2,
 				      sizeof(charger_partition_info_2));
 	if (ret < 0) {
 		mca_log_err("failed to write\n");
@@ -1022,56 +1102,95 @@ static int charger_partition_set_info_2(void)
 
 int charger_partition_read_ocd_count(u32 *ocd0, u32 *ocd1)
 {
-	charger_partition_get_info_2();
+	if (charger_partition_get_info_2() < 0)
+		return -1;
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
 	*ocd0 = charger_partition->info_2.ocd_count[0];
 	*ocd1 = charger_partition->info_2.ocd_count[1];
+	mutex_unlock(&cp_rw_lock);
 	return 0;
 }
 EXPORT_SYMBOL(charger_partition_read_ocd_count);
 
 int charger_partition_write_ocd_count(u32 ocd0, u32 ocd1)
 {
-	charger_partition_get_info_2();
+	if (charger_partition_get_info_2() < 0)
+		return -1;
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
 	charger_partition->info_2.ocd_count[0] = ocd0;
 	charger_partition->info_2.ocd_count[1] = ocd1;
-	charger_partition_set_info_2();
-	return 0;
+	mutex_unlock(&cp_rw_lock);
+	return charger_partition_set_info_2();
 }
 EXPORT_SYMBOL(charger_partition_write_ocd_count);
 
 int charger_partition_read_cuv_count(u32 *cuv0, u32 *cuv1)
 {
-	charger_partition_get_info_2();
+	if (charger_partition_get_info_2() < 0)
+		return -1;
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
 	*cuv0 = charger_partition->info_2.cuv_count[0];
 	*cuv1 = charger_partition->info_2.cuv_count[1];
+	mutex_unlock(&cp_rw_lock);
 	return 0;
 }
 EXPORT_SYMBOL(charger_partition_read_cuv_count);
 
 int charger_partition_write_cuv_count(u32 cuv0, u32 cuv1)
 {
-	charger_partition_get_info_2();
+	if (charger_partition_get_info_2() < 0)
+		return -1;
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
 	charger_partition->info_2.cuv_count[0] = cuv0;
 	charger_partition->info_2.cuv_count[1] = cuv1;
-	charger_partition_set_info_2();
-	return 0;
+	mutex_unlock(&cp_rw_lock);
+	return charger_partition_set_info_2();
 }
 EXPORT_SYMBOL(charger_partition_write_cuv_count);
 
 int charger_partition_read_hscd_count(u32 *hscd)
 {
-	charger_partition_get_info_2();
+	if (charger_partition_get_info_2() < 0)
+		return -1;
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
 	*hscd = charger_partition->info_2.hscd_count;
+	mutex_unlock(&cp_rw_lock);
 	return 0;
 }
 EXPORT_SYMBOL(charger_partition_read_hscd_count);
 
 int charger_partition_write_hcsd_count(u32 hscd)
 {
-	charger_partition_get_info_2();
+	if (charger_partition_get_info_2() < 0)
+		return -1;
+	mutex_lock(&cp_rw_lock);
+	if (!charger_partition) {
+		mutex_unlock(&cp_rw_lock);
+		return -1;
+	}
 	charger_partition->info_2.hscd_count = hscd;
-	charger_partition_set_info_2();
-	return 0;
+	mutex_unlock(&cp_rw_lock);
+	return charger_partition_set_info_2();
 }
 EXPORT_SYMBOL(charger_partition_write_hcsd_count);
 
@@ -1283,9 +1402,24 @@ static int charger_partition_probe(struct platform_device *pdev)
 
 static void charger_partition_remove(struct platform_device *pdev)
 {
-	cancel_delayed_work_sync(&charger_partition->charger_partition_work);
+	struct ChargerPartition *cp;
+
+	mutex_lock(&cp_rw_lock);
+	cp = charger_partition;
+	if (cp)
+		cp->is_charger_partition_rdy = false;
+	mutex_unlock(&cp_rw_lock);
+
+	if (cp)
+		cancel_delayed_work_sync(&cp->charger_partition_work);
+
 	charger_partition_sysfs_remove_group(&pdev->dev);
+
+	mutex_lock(&cp_rw_lock);
+	kfree(rw_buf);
+	rw_buf = NULL;
 	charger_partition = NULL;
+	mutex_unlock(&cp_rw_lock);
 }
 
 static const struct of_device_id match_table[] = {
