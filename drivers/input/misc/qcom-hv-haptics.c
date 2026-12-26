@@ -6772,7 +6772,7 @@ static ssize_t xiaomi_f0_put(const struct class *c, const struct class_attribute
 			struct haptics_chip, hap_class);
 	u32 val, oldVal;
 	int rc;
-	if (kstrtou32(buf, 0, &val))
+	if (kstrtou32(buf, 0, &val) || val == 0)
 		return -EINVAL;
 	oldVal = chip->config.cl_t_lra_us;
 	chip->config.cl_t_lra_us = USEC_PER_SEC * 10 / val;
@@ -6801,7 +6801,7 @@ static ssize_t mi_vmax_ctrl_store(const struct class *c, const struct class_attr
 	struct haptics_chip *chip = container_of(c, struct haptics_chip, hap_class);
 	u32 val;
 
-	if (kstrtou32(buf, 0, &val))
+	if (kstrtou32(buf, 0, &val) || val > chip->max_vmax_mv)
 		return -EINVAL;
 
 	chip->config.vmax_mv = val;
@@ -6824,7 +6824,10 @@ static ssize_t mi_custom_vmax_ctrl_store(const struct class *c, const struct cla
 	struct haptics_chip *chip = container_of(c, struct haptics_chip, hap_class);
 	u32 val;
 
-	if (kstrtou32(buf, 0, &val))
+	if (!chip->custom_effect)
+		return -ENODEV;
+
+	if (kstrtou32(buf, 0, &val) || val > chip->max_vmax_mv)
 		return -EINVAL;
 
 	chip->custom_effect->vmax_mv = val;
