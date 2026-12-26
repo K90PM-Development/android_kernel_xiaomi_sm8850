@@ -1112,8 +1112,11 @@ static ssize_t fp_read(struct file *filp, char __user *ubuf,
 
 	if (minor_no == MINOR_NUM_IPC) {
 		mutex_lock(&fp_dev->ipc_events_mutex);
-		if (!kfifo_get(&fp_dev->ipc_events, &fw_event))
+		if (!kfifo_get(&fp_dev->ipc_events, &fw_event)) {
+			mutex_unlock(&fp_dev->ipc_events_mutex);
 			pr_err("IPC events fifo: error removing item\n");
+			return -EAGAIN;
+		}
 		pr_debug("IPC event %d at minor no %d read at time %lu uS\n",
 				(int)fw_event.ev, minor_no,
 				(unsigned long)ktime_to_us(ktime_get()));
@@ -1122,10 +1125,13 @@ static ssize_t fp_read(struct file *filp, char __user *ubuf,
 		mutex_unlock(&fp_dev->ipc_events_mutex);
 	} else {
 		pr_err("Invalid minor number\n");
+		return -EINVAL;
 	}
-	if (num_bytes != 0)
+	if (num_bytes != 0) {
 		pr_warn("Could not copy %ld bytes\n", num_bytes);
-	return num_bytes;
+		return -EFAULT;
+	}
+	return sizeof(fw_event.ev);
 }
 
 static __poll_t fp_poll(struct file *filp,
