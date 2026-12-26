@@ -2,12 +2,15 @@
 
 #include "boot_monitor.h"
 #include "boot_fail.h"
+#include <linux/sched/task.h>
 
 #include "../boottime/boottime.h"
 
 static unsigned long log_count_2;
 static struct log_t **bootprof_2;
+static DEFINE_MUTEX(monitor_main_lock);
 static struct task_struct *monitor_main = NULL;
+static atomic_t bm_cleaned_up = ATOMIC_INIT(1);
 static int count =0;
 static int ringnums = 0;
 static char prof_node[RPOC_ENTRY_LINE] = {0};
@@ -38,8 +41,12 @@ struct type_map bm_boot_events[] = {
 
 static void exit_boot_monitor(struct bootmonitor_data_context *cxt) {
 	MTN_PRINT_START();
+	if (atomic_xchg(&bm_cleaned_up, 1)) {
+		MTN_PRINT_END();
+		return;
+	}
 	/*add bdev_file == NULL ,because bdev_file no init*/
-	if (IS_ERR(bdev_file) || bdev_file == NULL) {
+	if (IS_ERR_OR_NULL(bdev_file)) {
 		MTN_PRINT_INFO("%s-%d:bdev_file no init\n", __func__, __LINE__);
 	} else {
 		sync_blockdev(file_bdev(bdev_file));
@@ -47,17 +54,19 @@ static void exit_boot_monitor(struct bootmonitor_data_context *cxt) {
         /*free_device*/
 		invalidate_mapping_pages(bdev_file->f_mapping, 0, -1);
 		bdev_fput(bdev_file);
+		bdev_file = NULL;
 		MTN_PRINT_INFO("%s-%d:invalidate_mapping_pages end\n", __func__, __LINE__);
 	}
 	if (bm_write_buffer) {
 		vfree(bm_write_buffer);
+		bm_write_buffer = NULL;
 	}
 	if (cxt->oops_buf) {
 		vfree(cxt->oops_buf);
+		cxt->oops_buf = NULL;
 	}
 	/*release netlink*/
 	platform_driver_unregister(&boot_monitor_driver);
-	monitor_main = NULL;
 	MTN_PRINT_END();
 	return;
 }
@@ -199,14 +208,20 @@ static int monitor_main_thread_body(void *data) {
 				}
 				MTN_PRINT_INFO("error write end\n");
 				exit_boot_monitor(cxt);
-				return 0;
+				goto out;
 			}
 		}
 		strncpy(prof_node, BOOT_OK, sizeof(BOOT_OK));
 		exit_boot_monitor(cxt);
-		MTN_PRINT_END();
-		return 0;
+		break;
 	}
+out:
+	mutex_lock(&monitor_main_lock);
+	if (monitor_main == current) {
+		monitor_main = NULL;
+		put_task_struct(current);
+	}
+	mutex_unlock(&monitor_main_lock);
 	MTN_PRINT_END();
 	return 0;
 }
@@ -259,6 +274,7 @@ static int __init boot_monitor_init(void)
 	int result;
 	struct bootmonitor_data_context *cxt;
 
+	struct task_struct *task;
 	cxt = &boot_cxt;
 	/*boottime init ready?*/
 	if (boottime_ok != 1) {
@@ -285,8 +301,8 @@ static int __init boot_monitor_init(void)
 	cxt->oops_buf = vzalloc(PARTITION_PMSG_SIZE);
 	if (!cxt->oops_buf) {
 		MTN_PRINT_ERR("%s-%d:cxt->oops_buf vzalloc fail\n", __func__, __LINE__);
-		if (bm_write_buffer)
-			vfree(bm_write_buffer);
+		vfree(bm_write_buffer);
+		bm_write_buffer = NULL;
 		return 0;
 	}
 
@@ -294,30 +310,39 @@ static int __init boot_monitor_init(void)
 	//bm_netlink_init();
 
 	/*get platform_driver from device tree*/
-	platform_driver_register(&boot_monitor_driver);
+	result = platform_driver_register(&boot_monitor_driver);
+	if (result) {
+		vfree(bm_write_buffer);
+		bm_write_buffer = NULL;
+		vfree(cxt->oops_buf);
+		cxt->oops_buf = NULL;
+		MTN_PRINT_ERR("%s-%d:fail to register platform driver: %d\n", __func__, __LINE__, result);
+		return 0;
+	}
+	atomic_set(&bm_cleaned_up, 0);
 
 	/*creat /proc/boot_monitor */
 	bootmonitor_entry = proc_create("boot_monitor", 0664, NULL, &boot_monitor_fops);
 	if (!bootmonitor_entry) {
-		if (bm_write_buffer)
-			vfree(bm_write_buffer);
-		if (cxt->oops_buf)
-			vfree(cxt->oops_buf);
+		exit_boot_monitor(cxt);
 		MTN_PRINT_ERR("%s-%d:fail to create file node\n", __func__, __LINE__);
 		return 0;
 	}
 
-	monitor_main = kthread_run(monitor_main_thread_body, NULL, "monitor_main");
-	if (!monitor_main) {
-		if (bm_write_buffer)
-			vfree(bm_write_buffer);
-		if (cxt->oops_buf)
-			vfree(cxt->oops_buf);
-		if (bootmonitor_entry)
-			proc_remove(bootmonitor_entry);
-		MTN_PRINT_ERR("%s-%d:create thread monitor_main\n", __func__, __LINE__);
+	task = kthread_create(monitor_main_thread_body, NULL, "monitor_main");
+	if (IS_ERR(task)) {
+		proc_remove(bootmonitor_entry);
+		bootmonitor_entry = NULL;
+		exit_boot_monitor(cxt);
+		MTN_PRINT_ERR("%s-%d:create thread monitor_main failed: %ld\n",
+			      __func__, __LINE__, PTR_ERR(task));
 		return 0;
 	}
+	get_task_struct(task);
+	mutex_lock(&monitor_main_lock);
+	monitor_main = task;
+	mutex_unlock(&monitor_main_lock);
+	wake_up_process(task);
 	MTN_PRINT_END();
 	return 0;
 }
@@ -325,37 +350,24 @@ static int __init boot_monitor_init(void)
 static void __exit boot_monitor_exit(void)
 {
 	struct bootmonitor_data_context *cxt;
+	struct task_struct *task;
 
 	cxt = &boot_cxt;
-	/*add bdev_file == NULL ,because bdev_file no init*/
-	if (IS_ERR(bdev_file) || bdev_file == NULL) {
-		MTN_PRINT_ERR("%s-%d:bdev_file no\n", __func__, __LINE__);
-	} else {
-		sync_blockdev(file_bdev(bdev_file));
-		mutex_destroy(&write_bm_mutex);
-        //free_device
-		invalidate_mapping_pages(bdev_file->f_mapping, 0, -1);
-		bdev_fput(bdev_file);
-		MTN_PRINT_INFO("%s-%d:invalidate_mapping_pages end\n", __func__, __LINE__);
-	}
-	mutex_destroy(&write_bm_mutex);
-	if (bm_write_buffer) {
-		MTN_PRINT_INFO("%s-%d:bm_write_buffer is %p\n", __func__, __LINE__, bm_write_buffer);
-		vfree(bm_write_buffer);
-	}
-	if (cxt->oops_buf) {
-		MTN_PRINT_INFO("%s-%d:cxt->oops_buf is %p\n", __func__, __LINE__, cxt->oops_buf);
-		vfree(cxt->oops_buf);
-	}
-	if (bootmonitor_entry){
+	if (bootmonitor_entry) {
 		MTN_PRINT_INFO("%s-%d:bootmonitor_entry release\n", __func__, __LINE__);
 		proc_remove(bootmonitor_entry);
+		bootmonitor_entry = NULL;
 	}
-	if (monitor_main != NULL) {
+	mutex_lock(&monitor_main_lock);
+	task = monitor_main;
+	monitor_main = NULL;
+	mutex_unlock(&monitor_main_lock);
+	if (task) {
 		MTN_PRINT_INFO("kthread_stop monitor_main\n");
-		platform_driver_unregister(&boot_monitor_driver);
-		kthread_stop(monitor_main);
+		kthread_stop(task);
+		put_task_struct(task);
 	}
+	exit_boot_monitor(cxt);
 	MTN_PRINT_INFO("exit monitor_main\n");
 }
 

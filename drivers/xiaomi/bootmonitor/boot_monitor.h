@@ -80,7 +80,7 @@
 #define NETLINK_TEST                      31
 #define MAX_MSGSIZE                       128
 
-#define AMS_READY                         8
+#define AMS_READY                         6
 #define AMS_READY_TIME                    80
 
 #define RPOC_ENTRY_LINE                   64
