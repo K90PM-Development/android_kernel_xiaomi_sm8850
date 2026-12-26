@@ -830,10 +830,9 @@ static int connector_antiburn_connect_cb(struct notifier_block *nb,
 		return 0;
 
 	mca_log_info("usb connect, run monitor_work now\n");
-	cancel_delayed_work_sync(&conn->monitor_work);
-	mca_queue_delayed_work(&conn->monitor_work,
-			       msecs_to_jiffies(ANTIBURN_V2_KICK_DELAY));
 	conn->monitor_interval = CONNECTOR_ANTIBURN_WORK_INTERVAL_FAST;
+	mca_mod_delayed_work(&conn->monitor_work,
+			     msecs_to_jiffies(ANTIBURN_V2_KICK_DELAY));
 
 	return 0;
 }
