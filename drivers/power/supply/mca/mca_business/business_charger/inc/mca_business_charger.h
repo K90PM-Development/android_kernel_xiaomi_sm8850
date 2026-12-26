@@ -41,6 +41,7 @@ struct chg_dt_props {
 
 struct charger_event_lis_node {
 	struct list_head lnode;
+	unsigned int type;
 	unsigned int event;
 	void *data;
 };

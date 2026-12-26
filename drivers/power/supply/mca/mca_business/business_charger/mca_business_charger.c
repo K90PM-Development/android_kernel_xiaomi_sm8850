@@ -123,7 +123,8 @@ static int business_charger_parse_dt(struct business_charger *charger)
 	return 0;
 }
 
-static void business_charger_add_event_node(unsigned long event, void *data,
+static void business_charger_add_event_node(unsigned int type,
+					    unsigned long event, void *data,
 					    int size,
 					    struct business_charger *charger)
 {
@@ -133,10 +134,15 @@ static void business_charger_add_event_node(unsigned long event, void *data,
 	if (!event_node)
 		return;
 
+	event_node->type = type;
 	event_node->event = event;
 	event_node->data = NULL;
-	if (data) {
+	if (data && size > 0) {
 		event_node->data = kmalloc(size, GFP_ATOMIC);
+		if (!event_node->data) {
+			kfree(event_node);
+			return;
+		}
 		memcpy(event_node->data, data, size);
 	}
 	spin_lock(&charger->list_lock);
@@ -164,7 +170,8 @@ static int business_charger_notifier_connect_cb(struct notifier_block *nb,
 		break;
 	}
 	mca_log_info("event %lu\n", event);
-	business_charger_add_event_node(event, data, size, charger);
+	business_charger_add_event_node(MCA_EVENT_TYPE_CHARGER_CONNECT, event,
+					data, size, charger);
 
 	return NOTIFY_OK;
 }
@@ -189,7 +196,8 @@ static int business_charger_notifier_type_cb(struct notifier_block *nb,
 	}
 
 	mca_log_info("event %lu\n", event);
-	business_charger_add_event_node(event, data, size, charger);
+	business_charger_add_event_node(MCA_EVENT_TYPE_CHARGE_TYPE, event, data,
+					size, charger);
 
 	return NOTIFY_OK;
 }
@@ -215,7 +223,8 @@ static int business_charger_notifier_hw_cb(struct notifier_block *nb,
 		break;
 	}
 	mca_log_info("event %lu\n", event);
-	business_charger_add_event_node(event, data, size, charger);
+	business_charger_add_event_node(MCA_EVENT_TYPE_HW_INFO, event, data,
+					size, charger);
 
 	return NOTIFY_OK;
 }
@@ -232,12 +241,14 @@ static int business_charger_notifier_chg_sts_cb(struct notifier_block *nb,
 	case MCA_EVENT_SOC_LIMIT:
 	case MCA_EVENT_BATTERY_DTPT:
 	case MCA_EVENT_CSD_SEND_PULSE:
+	case MCA_EVENT_FG_OTA_PROCESS:
 		size = sizeof(int);
 		break;
 	default:
 		break;
 	}
-	business_charger_add_event_node(event, data, size, charger);
+	business_charger_add_event_node(MCA_EVENT_CHARGE_STATUS, event, data,
+					size, charger);
 
 	return NOTIFY_OK;
 }
@@ -260,7 +271,8 @@ static int business_charger_notifier_cp_info_cb(struct notifier_block *nb,
 	default:
 		break;
 	}
-	business_charger_add_event_node(event, data, size, charger);
+	business_charger_add_event_node(MCA_EVENT_TYPE_CP_INFO, event, data,
+					size, charger);
 
 	return NOTIFY_OK;
 }
@@ -283,7 +295,8 @@ static int business_charger_notifier_debug_cb(struct notifier_block *nb,
 		break;
 	}
 	mca_log_info("debug event %lu\n", event);
-	business_charger_add_event_node(event, data, size, charger);
+	business_charger_add_event_node(MCA_EVENT_TYPE_SUBPMIC_INFO, event,
+					data, size, charger);
 
 	return NOTIFY_OK;
 }
@@ -368,7 +381,7 @@ static void business_charger_wireless_reset_rx_work(struct work_struct *work)
 	}
 }
 
-static void
+static void __maybe_unused
 business_charger_process_cap_change(struct business_charger *charger,
 				    unsigned int event)
 {
@@ -1194,193 +1207,269 @@ static void business_charger_process_event(struct business_charger *charger)
 			list_del(&event_node->lnode);
 			spin_unlock(&charger->list_lock);
 
-			mca_log_info("event_node->event: %d\n",
-				     event_node->event);
-			switch (event_node->event) {
-			case MCA_EVENT_USB_DISCONNECT:
-			case MCA_EVENT_USB_CONNECT:
-				business_charger_process_online_change(
-					charger, event_node->event);
-				break;
-			case MCA_EVENT_WIRELESS_CONNECT:
-			case MCA_EVENT_WIRELESS_DISCONNECT:
-				business_charger_process_wireless_online_change(
-					charger, event_node->event);
-				break;
-			case MCA_EVENT_WIRELESS_REVCHG:
-				mca_strategy_func_process(
-					STRATEGY_FUNC_TYPE_BUCK_CHARGE,
-					event_node->event,
-					*((int *)event_node->data));
-				break;
-			case MCA_EVENT_CHARGE_TYPE_CHANGE:
-				business_charger_process_type_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_CHARGE_CAP_CHANGE:
-				business_charger_process_cap_change(
-					charger, event_node->event);
-				break;
-			case MCA_EVENT_CHARGE_VERIFY_PROCESS_END:
-				mca_log_info(
-					"receive verify_process_end notify: %d\n",
-					*((int *)event_node->data));
-				business_charger_process_verify_process_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_BATTERY_HEALTH_CHANGE:
-				business_charger_process_batt_health_change(
-					charger, event_node->event);
-				break;
-			case MCA_EVENT_CP_VUSB_OVP:
-				mca_charge_mievent_report(CHARGE_DFX_CP_VAC_OVP,
-							  NULL, 0);
-				break;
-			case MCA_EVENT_CP_VBAT_OVP:
-				business_charger_mievent_report_cp_vbat_ovp();
-				break;
-			case MCA_EVENT_CP_VBUS_OVP:
-				mca_charge_mievent_report(
-					CHARGE_DFX_CP_VBUS_OVP, NULL, 0);
-				break;
-			case MCA_EVENT_CP_IBAT_OCP:
-				mca_charge_mievent_report(
-					CHARGE_DFX_CP_IBAT_OCP, NULL, 0);
-				break;
-			case MCA_EVENT_CP_IBUS_OCP:
-				mca_charge_mievent_report(
-					CHARGE_DFX_CP_IBUS_OCP, NULL, 0);
-				break;
-			case MCA_EVENT_CP_CBOOT_FAIL:
-				business_charger_process_cp_cboot_short(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_CP_IIC_ERROR:
-				mca_strategy_func_process(
-					STRATEGY_FUNC_TYPE_BUCK_CHARGE,
-					event_node->event, 0);
-				mca_charge_mievent_report(CHARGE_DFX_CP_ABSENT,
-							  data, 2);
-				break;
-			case MCA_EVENT_CP_TSHUT_FLAG:
-				if (charger->wls_support == 1) {
-					platform_class_cp_get_tdie(
-						CP_ROLE_MASTER,
-						&((int *)event_node->data)[0]);
-					platform_class_cp_get_tdie(
-						CP_ROLE_SLAVE,
-						&((int *)event_node->data)[1]);
+			mca_log_info("event_node type: %u event: %u\n",
+				     event_node->type, event_node->event);
+			switch (event_node->type) {
+			case MCA_EVENT_TYPE_CHARGER_CONNECT:
+				switch (event_node->event) {
+				case MCA_EVENT_USB_DISCONNECT:
+				case MCA_EVENT_USB_CONNECT:
+					business_charger_process_online_change(
+						charger, event_node->event);
+					break;
+				case MCA_EVENT_WIRELESS_CONNECT:
+				case MCA_EVENT_WIRELESS_DISCONNECT:
+					business_charger_process_wireless_online_change(
+						charger, event_node->event);
+					break;
+				case MCA_EVENT_WIRELESS_REVCHG:
+					if (event_node->data)
+						mca_strategy_func_process(
+							STRATEGY_FUNC_TYPE_BUCK_CHARGE,
+							event_node->event,
+							*((int *)event_node->data));
+					break;
+				case MCA_EVENT_USB_SUSPEND:
+					if (event_node->data)
+						business_charger_process_usb_suspend_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				default:
+					break;
 				}
-				mca_charge_mievent_report(
-					CHARGE_DFX_CP_TDIE_HOT,
-					event_node->data, 2);
 				break;
-			case MCA_EVENT_CONN_ANTIBURN_CHANGE:
-				business_charger_process_antiburn_change(
-					charger, event_node->event);
+			case MCA_EVENT_TYPE_CHARGE_TYPE:
+				switch (event_node->event) {
+				case MCA_EVENT_CHARGE_TYPE_CHANGE:
+					business_charger_process_type_change(
+						charger, event_node->event,
+						event_node->data);
+					break;
+				case MCA_EVENT_CHARGE_VERIFY_PROCESS_END:
+					if (event_node->data) {
+						mca_log_info(
+							"receive verify_process_end notify: %d\n",
+							*((int *)event_node->data));
+						business_charger_process_verify_process_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					}
+					break;
+				case MCA_EVENT_SINK_PWR_SUSPEND_CHANGE:
+					if (event_node->data)
+						business_charger_process_snk_power_suspend(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				default:
+					/* Ignore unmatched raw codes (e.g. subpmic 0x06) */
+					break;
+				}
 				break;
-			case MCA_EVENT_BATT_BTB_CHANGE:
-				business_charger_process_batt_btb_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_BATT_AUTH_PASS:
-				business_charger_process_batt_auth_pass(
-					charger, event_node->event);
-				break;
-			case MCA_EVENT_LPD_STATUS_CHANGE:
-				business_charger_process_lpd_status_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_PMIC_INIT_DONE:
-				business_charger_process_pmic_init_done(
-					charger);
-				break;
-			case MCA_EVENT_CC_SHORT_VBUS:
-				business_charger_process_rp_short_vbus_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_VBAT_OVP_CHANGE:
-				business_charger_process_vbat_ovp_status_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_IBAT_OCP_CHANGE:
-				business_charger_process_ibat_ocp_status_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_CP_REVERT_CHANGE:
-				business_charger_process_quick_revchg(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_OTG_WLS_MUTEX:
-				if (charger->wls_support && event_node->data)
+			case MCA_EVENT_TYPE_CP_INFO:
+				switch (event_node->event) {
+				case MCA_EVENT_CP_VUSB_OVP:
+					mca_charge_mievent_report(
+						CHARGE_DFX_CP_VAC_OVP, NULL, 0);
+					break;
+				case MCA_EVENT_CP_VBAT_OVP:
+					business_charger_mievent_report_cp_vbat_ovp();
+					break;
+				case MCA_EVENT_CP_VBUS_OVP:
+					mca_charge_mievent_report(
+						CHARGE_DFX_CP_VBUS_OVP, NULL,
+						0);
+					break;
+				case MCA_EVENT_CP_IBAT_OCP:
+					mca_charge_mievent_report(
+						CHARGE_DFX_CP_IBAT_OCP, NULL,
+						0);
+					break;
+				case MCA_EVENT_CP_IBUS_OCP:
+					mca_charge_mievent_report(
+						CHARGE_DFX_CP_IBUS_OCP, NULL,
+						0);
+					break;
+				case MCA_EVENT_CP_CBOOT_FAIL:
+					if (event_node->data)
+						business_charger_process_cp_cboot_short(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_CP_IIC_ERROR:
 					mca_strategy_func_process(
-						STRATEGY_FUNC_TYPE_REV_WIRELESS,
-						event_node->event,
-						*(int *)event_node->data);
+						STRATEGY_FUNC_TYPE_BUCK_CHARGE,
+						event_node->event, 0);
+					mca_charge_mievent_report(
+						CHARGE_DFX_CP_ABSENT, data, 2);
+					break;
+				case MCA_EVENT_CP_TSHUT_FLAG:
+					if (!event_node->data)
+						break;
+					if (charger->wls_support == 1) {
+						platform_class_cp_get_tdie(
+							CP_ROLE_MASTER,
+							&((int *)event_node->data)[0]);
+						platform_class_cp_get_tdie(
+							CP_ROLE_SLAVE,
+							&((int *)event_node->data)[1]);
+					}
+					mca_charge_mievent_report(
+						CHARGE_DFX_CP_TDIE_HOT,
+						event_node->data, 2);
+					break;
+				default:
+					break;
+				}
 				break;
-			case MCA_EVENT_USB_STS_CHANGE:
-				business_usb_psy_event_process(
-					charger->usb_psy_info);
+			case MCA_EVENT_TYPE_HW_INFO:
+				switch (event_node->event) {
+				case MCA_EVENT_CONN_ANTIBURN_CHANGE:
+					business_charger_process_antiburn_change(
+						charger, event_node->event);
+					break;
+				case MCA_EVENT_BATT_BTB_CHANGE:
+					if (event_node->data)
+						business_charger_process_batt_btb_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_BATT_AUTH_PASS:
+					business_charger_process_batt_auth_pass(
+						charger, event_node->event);
+					break;
+				case MCA_EVENT_LPD_STATUS_CHANGE:
+					if (event_node->data)
+						business_charger_process_lpd_status_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_PMIC_INIT_DONE:
+					business_charger_process_pmic_init_done(
+						charger);
+					break;
+				case MCA_EVENT_CC_SHORT_VBUS:
+					if (event_node->data)
+						business_charger_process_rp_short_vbus_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_VBAT_OVP_CHANGE:
+					if (event_node->data)
+						business_charger_process_vbat_ovp_status_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_IBAT_OCP_CHANGE:
+					if (event_node->data)
+						business_charger_process_ibat_ocp_status_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_CP_REVERT_CHANGE:
+					business_charger_process_quick_revchg(
+						charger, event_node->event,
+						event_node->data);
+					break;
+				case MCA_EVENT_OTG_WLS_MUTEX:
+					if (charger->wls_support &&
+					    event_node->data)
+						mca_strategy_func_process(
+							STRATEGY_FUNC_TYPE_REV_WIRELESS,
+							event_node->event,
+							*(int *)event_node->data);
+					break;
+				default:
+					break;
+				}
 				break;
-			case MCA_EVENT_CHARGE_ABNORMAL:
-			case MCA_EVENT_CHARGE_RESTORE:
-				business_charger_process_chg_sts_change(
-					charger, event_node->event);
+			case MCA_EVENT_CHARGE_STATUS:
+				switch (event_node->event) {
+				case MCA_EVENT_BATTERY_HEALTH_CHANGE:
+					business_charger_process_batt_health_change(
+						charger, event_node->event);
+					break;
+				case MCA_EVENT_USB_STS_CHANGE:
+					business_usb_psy_event_process(
+						charger->usb_psy_info);
+					break;
+				case MCA_EVENT_CHARGE_ABNORMAL:
+				case MCA_EVENT_CHARGE_RESTORE:
+					business_charger_process_chg_sts_change(
+						charger, event_node->event);
+					break;
+				case MCA_EVENT_SOC_LIMIT:
+					if (event_node->data)
+						business_charger_process_soc_limit_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_BATTERY_DTPT:
+					if (event_node->data)
+						business_charger_process_dtpt_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_CSD_SEND_PULSE:
+					if (event_node->data)
+						business_charger_process_csd_pulse_change(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				case MCA_EVENT_FG_OTA_PROCESS:
+					if (event_node->data)
+						business_charger_process_fg_ota(
+							charger,
+							event_node->event,
+							event_node->data);
+					break;
+				default:
+					/* Ignore unmatched raw codes (e.g. subpmic 0x2e) */
+					break;
+				}
 				break;
-			case MCA_EVENT_SOC_LIMIT:
-				business_charger_process_soc_limit_change(
-					charger, event_node->event,
-					event_node->data);
+			case MCA_EVENT_TYPE_SUBPMIC_INFO:
+				if (!event_node->data)
+					break;
+				switch (event_node->event) {
+				case MCA_EVENT_DEBUG_CTRL_DOUBLE85:
+					business_charger_process_debug_double85(
+						charger,
+						*((int *)event_node->data));
+					break;
+				case MCA_EVENT_DEBUG_CTRL_REMOVE_TEMP_LIMIT:
+					business_charger_process_debug_remove_temp_limit(
+						charger,
+						*((int *)event_node->data));
+					break;
+				case MCA_EVENT_DEBUG_CTRL_MEMORY_TEST:
+					business_charger_process_debug_memory_test(
+						charger,
+						*((int *)event_node->data));
+					break;
+				case MCA_EVENT_DEBUG_CTRL_SOC_LIMIT:
+					business_charger_process_debug_soc_limit(
+						charger,
+						*((int *)event_node->data));
+					break;
+				default:
+					break;
+				}
 				break;
-			case MCA_EVENT_BATTERY_DTPT:
-				business_charger_process_dtpt_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_CSD_SEND_PULSE:
-				business_charger_process_csd_pulse_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_SINK_PWR_SUSPEND_CHANGE:
-				business_charger_process_snk_power_suspend(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_USB_SUSPEND:
-				business_charger_process_usb_suspend_change(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_FG_OTA_PROCESS:
-				business_charger_process_fg_ota(
-					charger, event_node->event,
-					event_node->data);
-				break;
-			case MCA_EVENT_DEBUG_CTRL_DOUBLE85:
-				business_charger_process_debug_double85(
-					charger, *((int *)event_node->data));
-				break;
-			case MCA_EVENT_DEBUG_CTRL_REMOVE_TEMP_LIMIT:
-				business_charger_process_debug_remove_temp_limit(
-					charger, *((int *)event_node->data));
-				break;
-			case MCA_EVENT_DEBUG_CTRL_MEMORY_TEST:
-				business_charger_process_debug_memory_test(
-					charger, *((int *)event_node->data));
-				break;
-			case MCA_EVENT_DEBUG_CTRL_SOC_LIMIT:
-				business_charger_process_debug_soc_limit(
-					charger, *((int *)event_node->data));
+			default:
 				break;
 			}
 			spin_lock(&charger->list_lock);
