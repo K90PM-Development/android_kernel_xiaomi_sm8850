@@ -102,7 +102,7 @@ static const struct regmap_config mca_platform_base_regmap_config = {
 static int mca_platform_base_parse_dt(struct mca_platform_base_device *dev)
 {
 	struct device_node *node = dev->dev->of_node;
-	int i, rc = 0, byte_len;
+	int rc = 0, byte_len;
 
 	if (of_find_property(node, "platform_slave_addrs", &byte_len)) {
 		dev->slave_addrs = devm_kzalloc(dev->dev, byte_len, GFP_KERNEL);
