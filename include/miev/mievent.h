@@ -16,6 +16,7 @@ extern int write_kbuf(char __kernel *kbuf, int size);
 struct misight_mievent {
 	unsigned int eventid;
 	long long time;
+	int jsonstr_size;
 	/* payload linked list */
 	struct mievent_payload *head;
 };

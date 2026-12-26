@@ -5,7 +5,6 @@
 #include <linux/slab.h>
 #include <linux/ktime.h>
 
-static int jsonstr_size = strlen("{}");
 static int format_size = strlen("EventId  -t  -paraList ");
 
 struct misight_mievent *cdev_tevent_alloc(unsigned int eventid)
@@ -25,7 +24,7 @@ struct misight_mievent *cdev_tevent_alloc(unsigned int eventid)
 		goto err_head_nomem;
 	}
 	mievent->head->next = NULL;
-	jsonstr_size = strlen("{}");
+	mievent->jsonstr_size = strlen("{}");
 	pr_devel("create mievent success!");
 	return mievent;
 
@@ -77,8 +76,8 @@ int cdev_tevent_add_int(struct misight_mievent *event, const char *key,
 	p = event->head;
 	mievent_payload->next = p->next;
 	p->next = mievent_payload;
-	jsonstr_size += key_size + FORMAT_QUOTES_SIZE + FORMAT_COLON_SIZE;
-	jsonstr_size += value_size + FORMAT_COMMA_SIZE;
+	event->jsonstr_size += key_size + FORMAT_QUOTES_SIZE + FORMAT_COLON_SIZE;
+	event->jsonstr_size += value_size + FORMAT_COMMA_SIZE;
 	pr_devel("add mievent payload success!");
 	return 0;
 }
@@ -110,45 +109,48 @@ int cdev_tevent_add_str(struct misight_mievent *event, const char *key,
 	p = event->head;
 	mievent_payload->next = p->next;
 	p->next = mievent_payload;
-	jsonstr_size += key_size + FORMAT_QUOTES_SIZE + FORMAT_COLON_SIZE;
-	jsonstr_size += value_size + FORMAT_QUOTES_SIZE + FORMAT_COMMA_SIZE;
+	event->jsonstr_size += key_size + FORMAT_QUOTES_SIZE + FORMAT_COLON_SIZE;
+	event->jsonstr_size += value_size + FORMAT_QUOTES_SIZE + FORMAT_COMMA_SIZE;
 	pr_devel("add mievent payload success!");
 	return 0;
 }
 EXPORT_SYMBOL_GPL(cdev_tevent_add_str);
 
-int to_format(struct misight_mievent *event, char *jsonstr)
+int to_format(struct misight_mievent *event, char *jsonstr, size_t size)
 {
 	struct mievent_payload *p;
-	sprintf(jsonstr, "EventId %d -t %lld -paraList ", event->eventid,
-		event->time);
+	int pos;
+
+	if (!size)
+		return -EINVAL;
+
+	pos = scnprintf(jsonstr, size, "EventId %d -t %lld -paraList ",
+			event->eventid, event->time);
 	p = event->head->next;
 	if (p == NULL) {
-		strcat(jsonstr, "{}");
-		return 0;
+		pos += scnprintf(jsonstr + pos, size - pos, "{}");
+		return pos;
 	}
-	strcat(jsonstr, "{");
-	while (p != NULL) {
-		strcat(jsonstr, "\"");
-		strcat(jsonstr, p->key);
-		strcat(jsonstr, "\":");
-		if (p->type == STR_T) {
-			strcat(jsonstr, "\"");
-		}
-		strcat(jsonstr, p->value);
-		if (p->type == STR_T) {
-			strcat(jsonstr, "\"");
-		}
+	pos += scnprintf(jsonstr + pos, size - pos, "{");
+	while (p != NULL && pos < size - 1) {
+		pos += scnprintf(jsonstr + pos, size - pos, "\"%s\":", p->key);
+		if (p->type == STR_T)
+			pos += scnprintf(jsonstr + pos, size - pos, "\"%s\"",
+					 p->value);
+		else
+			pos += scnprintf(jsonstr + pos, size - pos, "%s",
+					 p->value);
 		p = p->next;
 		if (p != NULL) {
-			strcat(jsonstr, ",");
+			pos += scnprintf(jsonstr + pos, size - pos, ",");
 		} else {
-			jsonstr_size -= FORMAT_COMMA_SIZE;
-			strcat(jsonstr, "}");
+			if (event->jsonstr_size >= FORMAT_COMMA_SIZE)
+				event->jsonstr_size -= FORMAT_COMMA_SIZE;
+			pos += scnprintf(jsonstr + pos, size - pos, "}");
 		}
 	}
 	pr_devel("jsonstr:%s", jsonstr);
-	return 0;
+	return pos;
 }
 void free_list(struct mievent_payload *head)
 {
@@ -166,20 +168,20 @@ void free_list(struct mievent_payload *head)
 int cdev_tevent_write(struct misight_mievent *event)
 {
 	int buffer_size = format_size + get_integer_size(event->eventid) +
-			  get_integer_size(event->time) + jsonstr_size;
+			  get_integer_size(event->time) + event->jsonstr_size + 1;
 	char *buffer = (char *)kmalloc(buffer_size, GFP_KERNEL);
 	if (!buffer) {
 		pr_err("buffer create error");
 		return -ENOMEM;
 	}
 
-	to_format(event, buffer);
+	to_format(event, buffer, buffer_size);
 	pr_devel("buffer_size:%d,buffer len:%zu", buffer_size, strlen(buffer));
 	write_kbuf(buffer, strlen(buffer));
 
 	kfree(buffer);
 	free_list(event->head);
-	jsonstr_size = strlen("{}");
+	event->jsonstr_size = strlen("{}");
 	pr_devel("mievent report success!");
 	return 0;
 }
