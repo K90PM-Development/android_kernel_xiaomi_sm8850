@@ -806,6 +806,7 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				if (!ret) {
 					pr_debug( "irq thread request success!\n");
 					fp_dev->irq_request = true;
+					fp_dev->irq_enabled = 1;
 					//fp_disable_irq(fp_dev);
 				} else {
 					retval = -EFAULT;
