@@ -191,7 +191,7 @@ static struct miscdevice ir_spi_dev_drv = {
 	.name = "ir_spi",
 	.fops = &ir_spi_fops,
 	.nodename = "ir_spi",
-	.mode = 0666,
+	.mode = 0660,
 };
 static int ir_spi_probe(struct spi_device *spi)
 {
