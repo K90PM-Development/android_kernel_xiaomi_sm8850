@@ -20,6 +20,8 @@
 #ifndef __SMART_CHARGE_H__
 #define __SMART_CHARGE_H__
 
+#include <linux/mutex.h>
+
 enum SMART_CHG_MODE {
 	SMART_CHG_NIGHT, // Warning: smart night not a smart charge feature
 	SMART_CHG_NAVIGATION = 1,
@@ -208,6 +210,9 @@ struct smart_charge_info {
 	struct SMART_CHG_INFO smart_chg_data;
 	char *mmap_addr;
 	int map_flag;
+	struct mutex mmap_lock;
+	int open_cnt;
+	int vma_cnt;
 	int pulse_mode;
 	int support_csd;
 	int plugin_rsoc;

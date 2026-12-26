@@ -32,6 +32,7 @@
 #include <linux/fs.h>
 #include <linux/cdev.h>
 #include <linux/mm.h>
+#include <linux/overflow.h>
 #include <linux/version.h>
 #include <mca/protocol/protocol_class.h>
 #include <mca/strategy/strategy_class.h>
@@ -1366,41 +1367,132 @@ static int smart_charge_handle_baa_data(struct smart_charge_info *info)
 		(struct smart_basp_header *)info->mmap_addr;
 	struct smart_batt_spec *pbatt_spec = NULL;
 	static struct mca_smartchg_if_ops *if_ops;
-	int offset = 0;
+	size_t buf_len = info->mmap_size;
+	size_t jeita_offset, wired_offset, wls_offset, cur;
+	size_t section_bytes, step_bytes;
+	u32 i;
 
 	if (!basp_header) {
 		mca_log_err("mmap_addr is NULL\n");
 		return -1;
 	}
-
-#if 0
-	int *raw = (int *)(info->mmap_addr);
-	for (int i = 0; i < basp_header->total_len / sizeof(int) - 10; i += 10) {
-		mca_log_err("raw[%d]: %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
-			i, raw[i], raw[i + 1], raw[i + 2], raw[i + 3], raw[i + 4],
-			raw[i + 5], raw[i + 6], raw[i + 7], raw[i + 8], raw[i + 9]);
+	if (buf_len < sizeof(struct smart_basp_header) ||
+	    basp_header->total_len < sizeof(struct smart_basp_header) ||
+	    basp_header->total_len > buf_len) {
+		mca_log_err("Invalid baa header len: %u / %zu\n",
+			    basp_header->total_len, buf_len);
+		return -EINVAL;
 	}
-#endif
+	buf_len = basp_header->total_len;
+
+	jeita_offset = sizeof(struct smart_basp_header);
+	cur = jeita_offset;
+
+	if (check_mul_overflow((size_t)basp_header->jeita_ffc_term_size,
+			       sizeof(struct smart_batt_jeita_term_para),
+			       &section_bytes) ||
+	    section_bytes > buf_len - cur) {
+		mca_log_err("Invalid jeita_ffc_term_size: %u\n",
+			    basp_header->jeita_ffc_term_size);
+		return -EINVAL;
+	}
+	cur += section_bytes;
+
+	if (check_mul_overflow((size_t)basp_header->jeita_normal_term_size,
+			       sizeof(struct smart_batt_jeita_term_para),
+			       &section_bytes) ||
+	    section_bytes > buf_len - cur) {
+		mca_log_err("Invalid jeita_normal_term_size: %u\n",
+			    basp_header->jeita_normal_term_size);
+		return -EINVAL;
+	}
+	cur += section_bytes;
+	wired_offset = cur;
+
+	for (i = 0; i < basp_header->wired_ffc_size; i++) {
+		if (buf_len - cur < offsetof(struct smart_batt_spec, steps)) {
+			mca_log_err("Truncated wired_ffc spec %u\n", i);
+			return -EINVAL;
+		}
+		pbatt_spec = (struct smart_batt_spec *)(info->mmap_addr + cur);
+		cur += offsetof(struct smart_batt_spec, steps);
+		if (check_mul_overflow((size_t)pbatt_spec->step_size,
+				       sizeof(struct smart_batt_spec_curve),
+				       &step_bytes) ||
+		    step_bytes > buf_len - cur) {
+			mca_log_err("Invalid wired_ffc step_size: %u\n",
+				    pbatt_spec->step_size);
+			return -EINVAL;
+		}
+		cur += step_bytes;
+	}
+	for (i = 0; i < basp_header->wired_normal_size; i++) {
+		if (buf_len - cur < offsetof(struct smart_batt_spec, steps)) {
+			mca_log_err("Truncated wired_normal spec %u\n", i);
+			return -EINVAL;
+		}
+		pbatt_spec = (struct smart_batt_spec *)(info->mmap_addr + cur);
+		cur += offsetof(struct smart_batt_spec, steps);
+		if (check_mul_overflow((size_t)pbatt_spec->step_size,
+				       sizeof(struct smart_batt_spec_curve),
+				       &step_bytes) ||
+		    step_bytes > buf_len - cur) {
+			mca_log_err("Invalid wired_normal step_size: %u\n",
+				    pbatt_spec->step_size);
+			return -EINVAL;
+		}
+		cur += step_bytes;
+	}
+	wls_offset = cur;
+
+	for (i = 0; i < basp_header->wls_ffc_size; i++) {
+		if (buf_len - cur < offsetof(struct smart_batt_spec, steps)) {
+			mca_log_err("Truncated wls_ffc spec %u\n", i);
+			return -EINVAL;
+		}
+		pbatt_spec = (struct smart_batt_spec *)(info->mmap_addr + cur);
+		cur += offsetof(struct smart_batt_spec, steps);
+		if (check_mul_overflow((size_t)pbatt_spec->step_size,
+				       sizeof(struct smart_batt_spec_curve),
+				       &step_bytes) ||
+		    step_bytes > buf_len - cur) {
+			mca_log_err("Invalid wls_ffc step_size: %u\n",
+				    pbatt_spec->step_size);
+			return -EINVAL;
+		}
+		cur += step_bytes;
+	}
+	for (i = 0; i < basp_header->wls_normal_size; i++) {
+		if (buf_len - cur < offsetof(struct smart_batt_spec, steps)) {
+			mca_log_err("Truncated wls_normal spec %u\n", i);
+			return -EINVAL;
+		}
+		pbatt_spec = (struct smart_batt_spec *)(info->mmap_addr + cur);
+		cur += offsetof(struct smart_batt_spec, steps);
+		if (check_mul_overflow((size_t)pbatt_spec->step_size,
+				       sizeof(struct smart_batt_spec_curve),
+				       &step_bytes) ||
+		    step_bytes > buf_len - cur) {
+			mca_log_err("Invalid wls_normal step_size: %u\n",
+				    pbatt_spec->step_size);
+			return -EINVAL;
+		}
+		cur += step_bytes;
+	}
 
 	// update buck para
-	offset = sizeof(struct smart_basp_header);
 	if_ops = mca_smartchg_if_get_ops(MCA_SMARTCHG_IF_CHG_TYPE_JEITA);
 	if (!if_ops || !if_ops->update_baa_para) {
 		mca_log_err("jeita update_baa_para is null\n");
 	} else {
-		mca_log_err("jeita update_baa_para offset: %d, size: %d/%d\n",
-			    offset, basp_header->jeita_ffc_term_size,
+		mca_log_err("jeita update_baa_para offset: %zu, size: %u/%u\n",
+			    jeita_offset, basp_header->jeita_ffc_term_size,
 			    basp_header->jeita_normal_term_size);
-		if_ops->update_baa_para(if_ops->data, info->mmap_addr + offset,
+		if_ops->update_baa_para(if_ops->data,
+					info->mmap_addr + jeita_offset,
 					basp_header->jeita_ffc_term_size,
 					basp_header->jeita_normal_term_size);
 	}
-
-	// get wired para offset
-	offset += basp_header->jeita_ffc_term_size *
-		  sizeof(struct smart_batt_jeita_term_para);
-	offset += basp_header->jeita_normal_term_size *
-		  sizeof(struct smart_batt_jeita_term_para);
 
 	// update wired para
 	if_ops = mca_smartchg_if_get_ops(MCA_SMARTCHG_IF_CHG_TYPE_QC);
@@ -1408,28 +1500,13 @@ static int smart_charge_handle_baa_data(struct smart_charge_info *info)
 		mca_log_err("wired qc update_baa_para is null\n");
 	} else {
 		mca_log_err(
-			"wired qc update_baa_para offset: %d, size: %d/%d\n",
-			offset, basp_header->wired_ffc_size,
+			"wired qc update_baa_para offset: %zu, size: %u/%u\n",
+			wired_offset, basp_header->wired_ffc_size,
 			basp_header->wired_normal_size);
-		if_ops->update_baa_para(if_ops->data, info->mmap_addr + offset,
+		if_ops->update_baa_para(if_ops->data,
+					info->mmap_addr + wired_offset,
 					basp_header->wired_ffc_size,
 					basp_header->wired_normal_size);
-	}
-
-	// get wls para offset
-	for (int i = 0; i < basp_header->wired_ffc_size; i++) {
-		pbatt_spec =
-			(struct smart_batt_spec *)(info->mmap_addr + offset);
-		offset += offsetof(struct smart_batt_spec, steps) +
-			  pbatt_spec->step_size *
-				  sizeof(struct smart_batt_spec_curve);
-	}
-	for (int i = 0; i < basp_header->wired_normal_size; i++) {
-		pbatt_spec =
-			(struct smart_batt_spec *)(info->mmap_addr + offset);
-		offset += offsetof(struct smart_batt_spec, steps) +
-			  pbatt_spec->step_size *
-				  sizeof(struct smart_batt_spec_curve);
 	}
 
 	// update wls para
@@ -1437,10 +1514,11 @@ static int smart_charge_handle_baa_data(struct smart_charge_info *info)
 	if (!if_ops || !if_ops->update_baa_para) {
 		mca_log_err("wls qc update_baa_para is null\n");
 	} else {
-		mca_log_err("wls qc update_baa_para offset: %d, size: %d/%d\n",
-			    offset, basp_header->wls_ffc_size,
+		mca_log_err("wls qc update_baa_para offset: %zu, size: %u/%u\n",
+			    wls_offset, basp_header->wls_ffc_size,
 			    basp_header->wls_normal_size);
-		if_ops->update_baa_para(if_ops->data, info->mmap_addr + offset,
+		if_ops->update_baa_para(if_ops->data,
+					info->mmap_addr + wls_offset,
 					basp_header->wls_ffc_size,
 					basp_header->wls_normal_size);
 	}
@@ -1461,6 +1539,11 @@ static int smart_charge_cal_checksum(struct smart_charge_info *info)
 		mca_log_err("mmap_addr is NULL\n");
 		return -1;
 	}
+	if (buffer_size < sizeof(struct smart_basp_header) ||
+	    buffer_size > PAGE_SIZE) {
+		mca_log_err("Invalid buffer_size: %zu\n", buffer_size);
+		return -1;
+	}
 
 	basp_header = kmalloc(sizeof(struct smart_basp_header), GFP_KERNEL);
 	if (!basp_header) {
@@ -1477,7 +1560,7 @@ static int smart_charge_cal_checksum(struct smart_charge_info *info)
 		    basp_header->wls_ffc_size, basp_header->wls_normal_size);
 
 	total_len = basp_header->total_len;
-	if ((total_len > buffer_size && info->map_flag) ||
+	if (total_len > buffer_size ||
 	    total_len < sizeof(struct smart_basp_header)) {
 		mca_log_err("Invalid total_len: %zu\n", total_len);
 		kfree(basp_header);
@@ -1498,9 +1581,9 @@ static int smart_charge_cal_checksum(struct smart_charge_info *info)
 	return 0;
 }
 
-static void smart_charge_handle_mmap_data(struct smart_charge_info *info)
+static void smart_charge_handle_mmap_data_locked(struct smart_charge_info *info)
 {
-	if (!info->mmap_addr || (!info->mmap_size && info->map_flag)) {
+	if (!info->mmap_addr || !info->mmap_size) {
 		mca_log_err("Invalid mmap buffer\n");
 		goto out;
 	}
@@ -1521,36 +1604,79 @@ out:
 	}
 }
 
+static void smart_charge_vma_open(struct vm_area_struct *vma)
+{
+	struct smart_charge_info *info = vma->vm_private_data;
+
+	if (!info)
+		return;
+
+	mutex_lock(&info->mmap_lock);
+	info->vma_cnt++;
+	mutex_unlock(&info->mmap_lock);
+}
+
+static void smart_charge_vma_close(struct vm_area_struct *vma)
+{
+	struct smart_charge_info *info = vma->vm_private_data;
+
+	if (!info)
+		return;
+
+	mutex_lock(&info->mmap_lock);
+	if (info->vma_cnt > 0)
+		info->vma_cnt--;
+	if (!info->open_cnt && !info->vma_cnt && info->mmap_addr)
+		smart_charge_handle_mmap_data_locked(info);
+	mutex_unlock(&info->mmap_lock);
+}
+
+static const struct vm_operations_struct smart_charge_vm_ops = {
+	.open = smart_charge_vma_open,
+	.close = smart_charge_vma_close,
+};
+
 static int smart_charge_file_open(struct inode *inode, struct file *filp)
 {
 	struct smart_charge_info *info = NULL;
 
 	info = container_of(inode->i_cdev, struct smart_charge_info, pri_dev);
-	if (info->mmap_addr)
-		return 0;
-
-	info->mmap_addr = kzalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!info->mmap_addr)
-		return -1;
-
-	mca_log_err("malloc memery succ\n");
+	mutex_lock(&info->mmap_lock);
+	if (!info->mmap_addr) {
+		info->mmap_addr = kzalloc(PAGE_SIZE, GFP_KERNEL);
+		if (!info->mmap_addr) {
+			mutex_unlock(&info->mmap_lock);
+			return -ENOMEM;
+		}
+		info->mmap_size = 0;
+		info->map_flag = 0;
+		mca_log_err("malloc memery succ\n");
+	}
+	info->open_cnt++;
 	filp->private_data = info;
+	mutex_unlock(&info->mmap_lock);
 
 	return 0;
 }
 
 static int smart_charge_file_close(struct inode *inode, struct file *filp)
 {
-	struct smart_charge_info *info = NULL;
+	struct smart_charge_info *info = filp->private_data;
 
-	info = container_of(inode->i_cdev, struct smart_charge_info, pri_dev);
+	if (!info)
+		info = container_of(inode->i_cdev, struct smart_charge_info,
+				    pri_dev);
 	if (!info) {
 		mca_log_err("Failed to get smart_charge_info from cdev\n");
 		return -EINVAL;
 	}
 
-	if (info && info->mmap_addr)
-		smart_charge_handle_mmap_data(info);
+	mutex_lock(&info->mmap_lock);
+	if (info->open_cnt > 0)
+		info->open_cnt--;
+	if (!info->open_cnt && !info->vma_cnt && info->mmap_addr)
+		smart_charge_handle_mmap_data_locked(info);
+	mutex_unlock(&info->mmap_lock);
 	mca_log_err("release memery succ\n");
 
 	return 0;
@@ -1562,43 +1688,52 @@ static int smart_charge_mmap(struct file *filp, struct vm_area_struct *vma)
 	unsigned long size = vma->vm_end - vma->vm_start;
 	int ret;
 
-	if (size > MAX_MMAP_SIZE) {
-		mca_log_err("mmap size %lu exceeds limit %d\n", size,
-			    MAX_MMAP_SIZE);
+	if (size > MAX_MMAP_SIZE || size > PAGE_SIZE) {
+		mca_log_err("mmap size %lu exceeds limit\n", size);
+		return -EINVAL;
+	}
+	if (!info)
+		return -EINVAL;
+
+	mutex_lock(&info->mmap_lock);
+	if (!info->mmap_addr || info->map_flag) {
+		mca_log_err("map addr error\n");
+		mutex_unlock(&info->mmap_lock);
 		return -EINVAL;
 	}
 
-	if (!info || !info->mmap_addr || info->map_flag) {
-		mca_log_err("map addr error\n");
-		return -1;
-	}
-	if (vma->vm_end - vma->vm_start > PAGE_SIZE) {
-		mca_log_err("map addr len error\n");
-		return -1;
-	}
-
-	info->mmap_size = size;
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 	ret = remap_pfn_range(vma, vma->vm_start,
 			      virt_to_phys(info->mmap_addr) >> PAGE_SHIFT,
-			      vma->vm_end - vma->vm_start, vma->vm_page_prot);
+			      size, vma->vm_page_prot);
+	if (ret) {
+		mca_log_err("remap pfn failed %d\n", ret);
+		mutex_unlock(&info->mmap_lock);
+		return ret;
+	}
+
+	info->mmap_size = size;
+	info->map_flag = 1;
+	info->vma_cnt++;
+	vma->vm_ops = &smart_charge_vm_ops;
+	vma->vm_private_data = info;
+	mutex_unlock(&info->mmap_lock);
 
 	mca_log_err("vma start 0x%lx, prot 0x%lx\n", vma->vm_start,
 		    (unsigned long)pgprot_val(vma->vm_page_prot));
-	info->map_flag = 1;
 
-	if (ret)
-		mca_log_err("remap pfn failed %d\n", ret);
-
-	return ret;
+	return 0;
 }
 
 static long smart_charge_ioctl(struct file *file, unsigned int cmd,
 			       unsigned long arg)
 {
 	struct smart_charge_info *info = file->private_data;
-	int ret;
+	void *tmp_buf;
 	int err = 0;
+
+	if (!info)
+		return -EINVAL;
 
 #if (KERNEL_VERSION(5, 0, 0) > LINUX_VERSION_CODE)
 	if (_IOC_DIR(cmd) & _IOC_READ)
@@ -1618,15 +1753,25 @@ static long smart_charge_ioctl(struct file *file, unsigned int cmd,
 
 	switch (cmd) {
 	case SMARTCHG_DATA_CMD:
+		/* Copy from user outside mmap_lock to keep mm->mmap_lock -> info->mmap_lock ordering */
+		tmp_buf = memdup_user((void __user *)arg, PAGE_SIZE);
+		if (IS_ERR(tmp_buf)) {
+			mca_log_err("data copy failed = %ld\n",
+				    PTR_ERR(tmp_buf));
+			return -EINVAL;
+		}
+		mutex_lock(&info->mmap_lock);
 		if (!info->mmap_addr) {
+			mutex_unlock(&info->mmap_lock);
+			kfree(tmp_buf);
 			mca_log_err("mmap addr is null\n");
 			return -EINVAL;
 		}
-		ret = copy_from_user(info->mmap_addr, (void __user *)arg,
-				     PAGE_SIZE);
-		mca_log_info("data ret = %d\n", ret);
-		if (ret)
-			return -EINVAL;
+		memcpy(info->mmap_addr, tmp_buf, PAGE_SIZE);
+		if (!info->map_flag)
+			info->mmap_size = PAGE_SIZE;
+		mutex_unlock(&info->mmap_lock);
+		kfree(tmp_buf);
 		break;
 	default:
 		mca_log_err("invalid cmd\n");
@@ -1648,8 +1793,7 @@ static int smart_charge_panel_notifier_cb(struct notifier_block *nb,
 		mca_log_info("update screen_state: %d => %d\n",
 			     info->screen_state, tmp);
 		info->screen_state = tmp;
-		cancel_delayed_work_sync(&info->smart_sense_chg_work);
-		schedule_delayed_work(&info->smart_sense_chg_work, 0);
+		mod_delayed_work(system_wq, &info->smart_sense_chg_work, 0);
 		break;
 	default:
 		break;
@@ -1780,6 +1924,7 @@ static int smart_charge_probe(struct platform_device *pdev)
 	}
 
 	info->dev = &pdev->dev;
+	mutex_init(&info->mmap_lock);
 	platform_set_drvdata(pdev, info);
 	global_smartchg_info = info;
 	ret = smart_charge_parse_dt(info);
