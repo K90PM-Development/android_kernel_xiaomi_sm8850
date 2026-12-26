@@ -1619,6 +1619,12 @@ static int sc8581_init_protection(struct sc8581_device *cp, int work_mode)
 {
 	int ret = 0;
 
+	if (work_mode < 0 || work_mode >= CP_MODE_DIV_MAX) {
+		mca_log_err("%s invalid work_mode %d\n", cp->log_tag,
+			    work_mode);
+		return -EINVAL;
+	}
+
 	ret = sc8581_enable_batovp(cp, true);
 	ret = sc8581_enable_batocp(cp, false);
 	ret = sc8581_enable_busocp(cp, true);
@@ -1636,7 +1642,8 @@ static int sc8581_init_protection(struct sc8581_device *cp, int work_mode)
 
 	ret = sc8581_set_wpcovp_th(cp, cp->cfg.wpc_ovp_th);
 	ret = sc8581_set_outovp_th(cp, cp->cfg.out_ovp_th);
-	ret = sc8581_set_pmid2outuvp_th(cp, cp->cfg.pmid2out_uvp_th);
+	ret = sc8581_set_pmid2outuvp_th(cp,
+					 cp->cfg.pmid2out_uvp_th[work_mode]);
 	ret = sc8581_set_pmid2outovp_th(cp, cp->cfg.pmid2out_ovp_th);
 
 	return ret;
@@ -2416,8 +2423,16 @@ static int sc8581_parse_dt(struct sc8581_device *bq)
 			  WPC_OVP_TH);
 	mca_parse_dts_u32(np, "out-ovp-threshold", &bq->cfg.out_ovp_th,
 			  OUT_OVP_TH);
-	mca_parse_dts_u32(np, "pmid2-uvp-threshold", &bq->cfg.pmid2out_uvp_th,
-			  PMID2OUT_UVP_TH);
+	if (mca_parse_dts_u32_array(np, "pmid2-uvp-threshold",
+				    bq->cfg.pmid2out_uvp_th, CP_MODE_DIV_MAX)) {
+		int i;
+
+		for (i = 0; i < CP_MODE_DIV_MAX; i++)
+			bq->cfg.pmid2out_uvp_th[i] = PMID2OUT_UVP_TH;
+	}
+	mca_log_info("%s pmid2_uvp [%d,%d,%d]\n", bq->log_tag,
+		     bq->cfg.pmid2out_uvp_th[0], bq->cfg.pmid2out_uvp_th[1],
+		     bq->cfg.pmid2out_uvp_th[2]);
 	mca_parse_dts_u32(np, "pmid2-ovp-threshold", &bq->cfg.pmid2out_ovp_th,
 			  PMID2OUT_OVP_TH);
 
@@ -2436,14 +2451,14 @@ static int sc8581_register_irq(struct sc8581_device *bq)
 	}
 
 	bq->irq = gpio_to_irq(bq->irq_gpio);
-	if (bq->irq_gpio < 0) {
+	if (bq->irq < 0) {
 		mca_log_info("%s failed to master get gpio_irq\n", bq->log_tag);
 		return -1;
 	}
 
-	ret = request_irq(bq->irq, sc8581_int_isr,
-			  IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
-			  dev_name(bq->dev), bq);
+	ret = devm_request_irq(bq->dev, bq->irq, sc8581_int_isr,
+			       IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
+			       dev_name(bq->dev), bq);
 	if (ret < 0) {
 		mca_log_info("%s failed to master request irq\n", bq->log_tag);
 		return -1;
@@ -2589,6 +2604,9 @@ static int sc8581_probe(struct i2c_client *client,
 		mca_log_err("%s failed to init sc8581\n", bq->log_tag);
 		mca_event_block_notify(MCA_EVENT_TYPE_CP_INFO,
 				       MCA_EVENT_CP_IIC_ERROR, NULL);
+		disable_irq_wake(bq->irq);
+		disable_irq(bq->irq);
+		cancel_delayed_work_sync(&bq->irq_handle_work);
 		return ret;
 	}
 
@@ -2660,6 +2678,11 @@ static void sc8581_remove(struct i2c_client *client)
 	struct sc8581_device *bq = i2c_get_clientdata(client);
 	int ret = 0;
 
+	if (bq->irq > 0) {
+		disable_irq_wake(bq->irq);
+		disable_irq(bq->irq);
+	}
+	cancel_delayed_work_sync(&bq->irq_handle_work);
 	ret = cp_enable_adc(bq, false);
 	if (ret)
 		mca_log_err("%s failed to disable ADC\n", bq->log_tag);

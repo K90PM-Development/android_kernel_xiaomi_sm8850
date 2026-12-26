@@ -97,7 +97,7 @@ struct sc8581_cfg {
 	unsigned int bat_ovp_alarm_th;
 	unsigned int wpc_ovp_th;
 	unsigned int out_ovp_th;
-	unsigned int pmid2out_uvp_th;
+	unsigned int pmid2out_uvp_th[CP_MODE_DIV_MAX];
 	unsigned int pmid2out_ovp_th;
 	unsigned int bus_ovp_th[CP_MODE_DIV_MAX];
 	unsigned int usb_ovp_th[CP_MODE_DIV_MAX];
