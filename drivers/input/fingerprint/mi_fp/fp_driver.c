@@ -1559,32 +1559,21 @@ static void fp_remove(struct platform_device *driver_device)
 static int fp_suspend(struct platform_device *pdev, pm_message_t state)
 {
 	struct fp_device *fp_dev = &fp;
-	/*
-	 * Returning an error code if driver currently making a TZ call.
-	 * Note: The purpose of this driver is to ensure that the clocks are on
-	 * while making a TZ call. Hence the clock check to determine if the
-	 * driver will allow suspend to occur.
-	 */
-	if (!mutex_trylock(&device_list_lock))
-		return -EBUSY;
-	else {
+
 #ifdef FP_ULTRA_QCOM
-		if (fp_dev->fw_ipc.work_init) {
-			if (fp_dev->fw_ipc.irq_enabled) {
-				enable_irq_wake(fp_dev->fw_ipc.irq);
-				pr_debug("enable IPC irq wake\n");
-			}
-		}
-#endif
-		if (fp_dev->irq_request) {
-			if (fp_dev->irq_enabled) {
-				enable_irq_wake(fp_dev->irq_num);
-				pr_debug("enable irq wake\n");
-			}
+	if (fp_dev->fw_ipc.work_init) {
+		if (fp_dev->fw_ipc.irq_enabled) {
+			enable_irq_wake(fp_dev->fw_ipc.irq);
+			pr_debug("enable IPC irq wake\n");
 		}
 	}
-
-	mutex_unlock(&device_list_lock);
+#endif
+	if (fp_dev->irq_request) {
+		if (fp_dev->irq_enabled) {
+			enable_irq_wake(fp_dev->irq_num);
+			pr_debug("enable irq wake\n");
+		}
+	}
 
 	return 0;
 }
