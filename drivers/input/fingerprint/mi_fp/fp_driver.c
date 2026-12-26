@@ -367,6 +367,8 @@ end:
 
 static int free_ipc_irq(struct fp_device *fp_dev)
 {
+	unsigned long flags;
+
 	mutex_lock(&fp_dev->irq_lock);
 	if (!fp_dev->fw_ipc.work_init) {
 		mutex_unlock(&fp_dev->irq_lock);
@@ -388,6 +390,13 @@ static int free_ipc_irq(struct fp_device *fp_dev)
 	} else {
 		pr_err("fw_ipc.irq is not apply!\n");
 	}
+	cancel_work_sync(&fp_dev->fw_ipc.work);
+	spin_lock_irqsave(&fp_dev->wakesrc_lock, flags);
+	if (fp_dev->ipc_wakesrc && fp_dev->ipc_wakesrc_held) {
+		__pm_relax(fp_dev->ipc_wakesrc);
+		fp_dev->ipc_wakesrc_held = false;
+	}
+	spin_unlock_irqrestore(&fp_dev->wakesrc_lock, flags);
 	fp_dev->fw_ipc.work_init = false;
 	mutex_unlock(&fp_dev->irq_lock);
 	return 0;
@@ -1569,6 +1578,8 @@ static void fp_remove(struct platform_device *driver_device)
 {
 	struct fp_device *fp_dev = &fp;
 	FUNC_ENTRY();
+	fp_dev->device_available = 0;
+
 	/* make sure ops on existing fds can abort cleanly */
 	mutex_lock(&fp_dev->irq_lock);
 	if (fp_dev->irq_wake_enabled && fp_dev->irq_num > 0) {
@@ -1585,7 +1596,7 @@ static void fp_remove(struct platform_device *driver_device)
 #ifdef FP_ULTRA_QCOM
 	free_ipc_irq(fp_dev);
 #endif
-	/* unregister fp wakeup sources after IRQs stop */
+	/* unregister fp wakeup sources after IRQs and work stop */
 	wakeup_source_unregister(fp_dev->wakesrc);
 	fp_dev->wakesrc = NULL;
 	wakeup_source_unregister(fp_dev->irq_wakesrc);
@@ -1594,25 +1605,30 @@ static void fp_remove(struct platform_device *driver_device)
 	wakeup_source_unregister(fp_dev->ipc_wakesrc);
 	fp_dev->ipc_wakesrc = NULL;
 #endif
-	fp_dev->device_available = 0;
 
 #ifndef XIAOMI_DRM_INTERFACE_WA
-	if (fp_dev->screen_state_wq) {
-		destroy_workqueue(fp_dev->screen_state_wq);
-	}
+	if (fp_dev->screen_state_wq)
+		cancel_delayed_work_sync(&fp_dev->screen_state_dw);
 
-	if (prim_panel && !IS_ERR(cookie)) {
+	if (prim_panel && !IS_ERR_OR_NULL(cookie)) {
 		panel_event_notifier_unregister(cookie);
+		cookie = NULL;
 	} else {
 		pr_err("%s:prim_panel_event_notifier_unregister falt\n", __func__);
 	}
 #if IS_ENABLED(CONFIG_FP_HAVE_MULTI_SCREEN)
-	if (sec_panel && !IS_ERR(cookie_sec)) {
+	if (sec_panel && !IS_ERR_OR_NULL(cookie_sec)) {
 		panel_event_notifier_unregister(cookie_sec);
+		cookie_sec = NULL;
 	} else {
 		pr_err("%s:sec_panel_event_notifier_unregister falt\n", __func__);
 	}
 #endif
+
+	if (fp_dev->screen_state_wq) {
+		destroy_workqueue(fp_dev->screen_state_wq);
+		fp_dev->screen_state_wq = NULL;
+	}
 #endif
 
 	fp_free_input_device();
@@ -1620,13 +1636,14 @@ static void fp_remove(struct platform_device *driver_device)
 	fp_dev->fp_netlink_enabled = 0;
 #ifdef FP_ULTRA_QCOM
 	fp_ultra_dev_unregister();
-	fp_dev->fw_ipc.work_init = false;
 #endif
-	cdev_del(&fp_dev->fpid_cdev);
 	device_destroy(fp_dev->class, fp_dev->fpid_cdev.dev);
-	cdev_del(&fp_dev->cdev);
+	cdev_del(&fp_dev->fpid_cdev);
 	device_destroy(fp_dev->class, fp_dev->devt);
+	cdev_del(&fp_dev->cdev);
+	mutex_lock(&device_list_lock);
 	list_del(&fp_dev->device_entry);
+	mutex_unlock(&device_list_lock);
 
 	unregister_chrdev_region(fp_dev->devt, 1);
 	class_destroy(fp_dev->class);
