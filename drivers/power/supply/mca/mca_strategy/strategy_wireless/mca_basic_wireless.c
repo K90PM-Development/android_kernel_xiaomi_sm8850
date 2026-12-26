@@ -669,12 +669,12 @@ strategy_wireless_add_trans_task_to_queue(struct strategy_wireless_dev *info,
 
 	mca_log_info("add: data flag: 0x%02x, value: %d\n", data_flag, value);
 
-	spin_lock(&info->list_lock);
+	spin_lock(&info->trans_lock);
 	node->data_flag = data_flag;
 	node->value = value;
-	list_add_tail(&node->lnode, &info->header);
+	list_add_tail(&node->lnode, &info->trans_list);
 	info->head_cnt++;
-	spin_unlock(&info->list_lock);
+	spin_unlock(&info->trans_lock);
 
 	wake_up_interruptible(&info->wait_que);
 }
@@ -2958,10 +2958,10 @@ strategy_wireless_split_irq_index(struct strategy_wireless_dev *info,
 		mca_log_info("queue irq node, int_mask = 0x%x\n",
 			     irq_node->int_mask);
 
-		spin_lock(&info->list_lock);
-		list_add_tail(&irq_node->node, &info->header);
+		spin_lock(&info->irq_lock);
+		list_add_tail(&irq_node->node, &info->irq_list);
 		info->irq_node_cnt++;
-		spin_unlock(&info->list_lock);
+		spin_unlock(&info->irq_lock);
 	}
 
 	wake_up(&info->wait_que);
@@ -2971,22 +2971,22 @@ static int strategy_wireless_process_irq(struct strategy_wireless_dev *info)
 {
 	struct strategy_wireless_irq_node *irq_node;
 
-	spin_lock(&info->list_lock);
-	while (!list_empty(&info->header)) {
-		irq_node = list_first_entry(&info->header,
+	spin_lock(&info->irq_lock);
+	while (!list_empty(&info->irq_list)) {
+		irq_node = list_first_entry(&info->irq_list,
 					    struct strategy_wireless_irq_node,
 					    node);
 		list_del(&irq_node->node);
 		info->irq_node_cnt--;
-		spin_unlock(&info->list_lock);
+		spin_unlock(&info->irq_lock);
 
 		info->proc_data.int_flag = __ffs(irq_node->int_mask);
 		strategy_wireless_chg_handler(info);
 		kfree(irq_node);
 
-		spin_lock(&info->list_lock);
+		spin_lock(&info->irq_lock);
 	}
-	spin_unlock(&info->list_lock);
+	spin_unlock(&info->irq_lock);
 
 	return !info->wl_irq_running;
 }
@@ -4064,27 +4064,24 @@ strategy_wireless_process_trans_func(struct strategy_wireless_dev *info,
 
 static int strategy_wireless_process_trans(struct strategy_wireless_dev *info)
 {
-	struct trans_data_lis_node *cur_node, *temp_node;
+	struct trans_data_lis_node *cur_node;
 
-	while (!list_empty(&info->header) && !info->mutex_lock_sts) {
-		spin_lock(&info->list_lock);
-		list_for_each_entry_safe(cur_node, temp_node, &info->header,
-					 lnode) {
-			if (info->mutex_lock_sts)
-				break;
-			list_del(&cur_node->lnode);
-			spin_unlock(&info->list_lock);
+	spin_lock(&info->trans_lock);
+	while (!list_empty(&info->trans_list) && !info->mutex_lock_sts) {
+		cur_node = list_first_entry(&info->trans_list,
+					    struct trans_data_lis_node, lnode);
+		list_del(&cur_node->lnode);
+		info->head_cnt--;
+		spin_unlock(&info->trans_lock);
 
-			mca_log_info("cur_node: data_flag: %d, value: %d\n",
-				     cur_node->data_flag, cur_node->value);
-			strategy_wireless_process_trans_func(info, cur_node);
+		mca_log_info("cur_node: data_flag: %d, value: %d\n",
+			     cur_node->data_flag, cur_node->value);
+		strategy_wireless_process_trans_func(info, cur_node);
+		kfree(cur_node);
 
-			spin_lock(&info->list_lock);
-			kfree(cur_node);
-			info->head_cnt--;
-		}
-		spin_unlock(&info->list_lock);
+		spin_lock(&info->trans_lock);
 	}
+	spin_unlock(&info->trans_lock);
 
 	if (!info->online)
 		return 1;
@@ -4962,8 +4959,10 @@ static int basic_wireless_class_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	INIT_LIST_HEAD(&info->header);
-	spin_lock_init(&info->list_lock);
+	INIT_LIST_HEAD(&info->irq_list);
+	spin_lock_init(&info->irq_lock);
+	INIT_LIST_HEAD(&info->trans_list);
+	spin_lock_init(&info->trans_lock);
 	init_waitqueue_head(&info->wait_que);
 	strategy_wireless_init_work(info);
 
@@ -5013,11 +5012,43 @@ static void strategy_wireless_stop_irq_worker(struct strategy_wireless_dev *info
 	cancel_delayed_work_sync(&info->process_irq_work);
 }
 
+static void strategy_wireless_cleanup_lists(struct strategy_wireless_dev *info)
+{
+	struct strategy_wireless_irq_node *irq_node, *irq_tmp;
+	struct trans_data_lis_node *trans_node, *trans_tmp;
+
+	if (!info)
+		return;
+
+	spin_lock(&info->irq_lock);
+	list_for_each_entry_safe(irq_node, irq_tmp, &info->irq_list, node) {
+		list_del(&irq_node->node);
+		info->irq_node_cnt--;
+		kfree(irq_node);
+	}
+	spin_unlock(&info->irq_lock);
+
+	spin_lock(&info->trans_lock);
+	list_for_each_entry_safe(trans_node, trans_tmp, &info->trans_list,
+				 lnode) {
+		list_del(&trans_node->lnode);
+		info->head_cnt--;
+		kfree(trans_node);
+	}
+	spin_unlock(&info->trans_lock);
+}
+
 static void basic_wireless_class_remove(struct platform_device *pdev)
 {
 	struct strategy_wireless_dev *info = platform_get_drvdata(pdev);
 
+	if (info) {
+		info->online = 0;
+		wake_up_interruptible(&info->wait_que);
+		cancel_delayed_work_sync(&info->trans_data_work);
+	}
 	strategy_wireless_stop_irq_worker(info);
+	strategy_wireless_cleanup_lists(info);
 	strategy_wireless_remove_group(&pdev->dev);
 }
 

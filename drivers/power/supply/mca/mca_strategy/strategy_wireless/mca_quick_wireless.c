@@ -1750,11 +1750,11 @@ static bool mca_wireless_quick_charge_check_chg_done(
 
 	mca_wireless_quick_charge_update_vbat(info);
 	if (info->batt_type == MCA_BATTERY_TYPE_SINGLE)
-		return (info->proc_data.vbat[FG_IC_MASTER] <
+		return (info->proc_data.vbat[FG_IC_MASTER] >=
 			info->recharge_vbat);
 
-	return ((info->proc_data.vbat[FG_IC_MASTER] < info->recharge_vbat) &&
-		(info->proc_data.vbat[FG_IC_SLAVE] < info->recharge_vbat));
+	return ((info->proc_data.vbat[FG_IC_MASTER] >= info->recharge_vbat) ||
+		(info->proc_data.vbat[FG_IC_SLAVE] >= info->recharge_vbat));
 }
 
 static void
@@ -3072,6 +3072,8 @@ static int mca_wireless_quick_charge_single_chg_cur_voter_cb(
 
 	//info->sysfs_data.chg_limit[MCA_QUICK_CHG_CH_SINGLE] = effective_result;
 	for (i = 0; i < MCA_WLS_QUICK_CHG_CH_MAX * CHG_MODE_MAX; i = i + 2) {
+		if (!info->voter[i])
+			continue;
 		if (effective_result)
 			(void)mca_vote(info->voter[i], "if_ops", true,
 				       effective_result);
@@ -3094,6 +3096,8 @@ static int mca_wireless_quick_charge_multi_chg_cur_voter_cb(
 
 	//info->sysfs_data.chg_limit[MCA_QUICK_CHG_CH_MULTI] = effective_result;
 	for (i = 1; i < MCA_WLS_QUICK_CHG_CH_MAX * CHG_MODE_MAX; i = i + 2) {
+		if (!info->voter[i])
+			continue;
 		if (effective_result)
 			(void)mca_vote(info->voter[i], "if_ops", true,
 				       effective_result);

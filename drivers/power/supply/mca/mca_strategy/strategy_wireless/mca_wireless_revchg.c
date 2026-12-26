@@ -185,10 +185,9 @@ int mca_wireless_rev_get_fw_update(bool *fw_update)
 	if (!info)
 		return -1;
 
-	*fw_update = info->proc_data.wls_sleep_fw_update;
+	*fw_update = READ_ONCE(info->proc_data.wls_sleep_fw_update);
 
-	mca_log_info("wls_get_sleep_fw_update: %d\n",
-		     info->proc_data.wls_sleep_fw_update);
+	mca_log_info("wls_get_sleep_fw_update: %d\n", *fw_update);
 
 	return 0;
 }
@@ -367,7 +366,7 @@ int mca_wireless_rev_update_fw_version(int cmd)
 	if (!info)
 		return -1;
 
-	if (info->proc_data.fw_updating) {
+	if (READ_ONCE(info->proc_data.fw_updating)) {
 		mca_log_info("Firmware Update is on going!\n");
 		return ret;
 	}
@@ -786,7 +785,7 @@ static int mca_wireless_rev_charge_config(int enable)
 	if (power_good && enable)
 		return -1;
 
-	if (info->proc_data.wls_sleep_fw_update) {
+	if (READ_ONCE(info->proc_data.wls_sleep_fw_update)) {
 			if (info->rev_boost_default == PMIC_REV_BOOST ||
 		    	info->rev_boost_default == EXTERNAL_BOOST) {
 			ret = mca_wireless_rev_firmware_update_boost_config(
@@ -799,7 +798,7 @@ static int mca_wireless_rev_charge_config(int enable)
 	switch (info->rev_boost_src) {
 	case PMIC_REV_BOOST:
 		if (enable && info->otg_wls_mutex &&
-		    info->proc_data.otg_wls_mutex_active) {
+		    READ_ONCE(info->proc_data.otg_wls_mutex_active)) {
 			mca_log_err("otg active, skip rev boost config\n");
 			return 0;
 		}
@@ -951,7 +950,7 @@ int mca_wireless_rev_enable_reverse_charge(bool enable)
 	if (!info)
 		return -1;
 
-	if (info->proc_data.fw_updating) {
+	if (READ_ONCE(info->proc_data.fw_updating)) {
 		info->proc_data.reverse_chg_sts = REVERSE_STATE_ENDTRANS;
 		len = snprintf(event, MCA_EVENT_NOTIFY_SIZE,
 			       "POWER_SUPPLY_REVERSE_CHG_STATE=%d",
@@ -973,8 +972,8 @@ int mca_wireless_rev_enable_reverse_charge(bool enable)
 		return -1;
 	}
 
-	if (info->otg_wls_mutex && info->proc_data.otg_wls_mutex_active &&
-	    enable) {
+	if (info->otg_wls_mutex &&
+	    READ_ONCE(info->proc_data.otg_wls_mutex_active) && enable) {
 		info->proc_data.reverse_chg_sts = REVERSE_STATE_ENDTRANS;
 		len = snprintf(event, MCA_EVENT_NOTIFY_SIZE,
 			       "POWER_SUPPLY_REVERSE_CHG_STATE=%d",
@@ -1301,12 +1300,12 @@ static void mca_wireless_update_fw_mainthread_work(struct work_struct *work)
 		work, struct mca_wireless_revchg, fw_update_work.work);
 	char *fw_fail_info = NULL;
 
-	if (info->proc_data.fw_updating) {
+	if (READ_ONCE(info->proc_data.fw_updating)) {
 		mca_log_info("Firmware Update is on going!\n");
 		return;
 	}
-	info->proc_data.fw_updating = true;
-	info->proc_data.wls_sleep_fw_update = true;
+	WRITE_ONCE(info->proc_data.fw_updating, true);
+	WRITE_ONCE(info->proc_data.wls_sleep_fw_update, true);
 
 	//pmic_glink_send_power_supply_notification(XM_POWER_SUPPLY_GET_REQ);
 	(void)platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
@@ -1329,8 +1328,8 @@ static void mca_wireless_update_fw_mainthread_work(struct work_struct *work)
 					  &fw_fail_info, 1);
 	}
 
-	info->proc_data.wls_sleep_fw_update = false;
-	info->proc_data.fw_updating = false;
+	WRITE_ONCE(info->proc_data.wls_sleep_fw_update, false);
+	WRITE_ONCE(info->proc_data.fw_updating, false);
 	//pmic_glink_send_power_supply_notification(XM_POWER_SUPPLY_GET_REQ);
 
 	(void)platform_class_wireless_set_enable_mode(WIRELESS_ROLE_MASTER,
@@ -1547,12 +1546,12 @@ static void mca_wireless_rev_otg_mutex_work(struct work_struct *work)
 		otg_mutex_work);
 
 	mca_wireless_rev_set_reverse_src(info->rev_boost_default);
-	if (info->proc_data.otg_wls_mutex_active)
+	if (READ_ONCE(info->proc_data.otg_wls_mutex_active))
 		mca_wireless_rev_enable_reverse_charge(false);
 	else
 		info->proc_data.reverse_chg_sts = REVERSE_STATE_OPEN;
 	mca_log_info("otg_mutex_work active=%d\n",
-		     info->proc_data.otg_wls_mutex_active);
+		     READ_ONCE(info->proc_data.otg_wls_mutex_active));
 }
 
 static bool
@@ -2097,13 +2096,14 @@ mca_wireless_rev_process_usb_plug_change(int value,
 
 	usb_present = value;
 	info->usb_present = usb_present;
-	if (!info->proc_data.wls_sleep_fw_update && usb_present) {
+	if (!READ_ONCE(info->proc_data.wls_sleep_fw_update) && usb_present) {
 		if (info->is_switching)
 			info->rev_boost_src = CHARGER_ADAPTER;
 		else
 			schedule_delayed_work(&info->rev_update_to_wire_work,
 					      msecs_to_jiffies(0));
-	} else if (!info->proc_data.wls_sleep_fw_update && !usb_present) {
+	} else if (!READ_ONCE(info->proc_data.wls_sleep_fw_update) &&
+		   !usb_present) {
 		if (info->is_switching)
 			info->rev_boost_src = info->rev_boost_default;
 		else
@@ -2289,7 +2289,8 @@ static int mca_wireless_rev_process_event(int event, int value, void *data)
 		break;
 	case MCA_EVENT_OTG_WLS_MUTEX:
 		if (info->otg_wls_mutex) {
-			info->proc_data.otg_wls_mutex_active = (value != 0);
+			WRITE_ONCE(info->proc_data.otg_wls_mutex_active,
+				   value != 0);
 			schedule_delayed_work(&info->otg_mutex_work, 0);
 		}
 		break;
@@ -2607,11 +2608,11 @@ static int mca_wireless_rev_shutdown_cb(struct notifier_block *nb,
 
 	if (code == SYS_POWER_OFF || code == SYS_RESTART) {
 		mca_log_err("start shutdown\n");
-		while (info->proc_data.fw_updating &&
+		while (READ_ONCE(info->proc_data.fw_updating) &&
 		       fw_update_cnt++ < REVERSE_FW_UPDATE_CNT_NUM) {
 			msleep(1000);
 			mca_log_err("fw is updating: %d\n",
-				    info->proc_data.fw_updating);
+				    READ_ONCE(info->proc_data.fw_updating));
 		}
 	}
 
@@ -2679,8 +2680,28 @@ static void mca_wireless_revchg_remove(struct platform_device *pdev)
 	struct mca_wireless_revchg *info = platform_get_drvdata(pdev);
 
 	if (info) {
+		unregister_reboot_notifier(&info->shutdown_notifier);
+		WRITE_ONCE(g_wls_rev_info, NULL);
+
+		cancel_delayed_work_sync(&info->monitor_work);
+		cancel_delayed_work_sync(&info->otg_mutex_work);
 		cancel_delayed_work_sync(&info->quick_revchg_monitor_work);
 		cancel_delayed_work_sync(&info->to_quick_recover_work);
+		cancel_delayed_work_sync(&info->reverse_charge_config_work);
+		cancel_delayed_work_sync(&info->tx_ping_timeout_work);
+		cancel_delayed_work_sync(&info->tx_transfer_timeout_work);
+		cancel_delayed_work_sync(&info->disable_tx_work);
+		cancel_delayed_work_sync(&info->enable_tx_work);
+		cancel_delayed_work_sync(&info->rev_update_to_wire_work);
+		cancel_delayed_work_sync(&info->rev_update_to_boost_work);
+		cancel_delayed_work_sync(&info->fw_update_work);
+		cancel_delayed_work_sync(&info->poweron_update_work);
+		cancel_delayed_work_sync(&info->reverse_test_start_work);
+		cancel_delayed_work_sync(&info->reverse_test_stop_work);
+		cancel_delayed_work_sync(&info->pen_place_err_check_work);
+		cancel_delayed_work_sync(&info->pen_data_handle_work);
+		cancel_delayed_work_sync(&info->user_enable_revchg_work);
+		cancel_delayed_work_sync(&info->user_disable_revchg_work);
 	}
 	strategy_wireless_rev_remove_group(&pdev->dev);
 }

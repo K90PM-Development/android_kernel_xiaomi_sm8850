@@ -394,9 +394,11 @@ struct strategy_wireless_dev {
 	int strategy_init_done;
 	struct power_supply *batt_psy;
 
-	struct list_head header;
+	struct list_head irq_list;
+	spinlock_t irq_lock;
+	struct list_head trans_list;
+	spinlock_t trans_lock;
 	wait_queue_head_t wait_que;
-	spinlock_t list_lock;
 
 	//voter
 	struct mca_votable *input_limit_voter; //ICL
