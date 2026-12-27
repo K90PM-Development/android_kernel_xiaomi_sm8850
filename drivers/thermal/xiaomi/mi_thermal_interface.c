@@ -143,6 +143,7 @@ void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 	struct cpufreq_device *cpufreq_dev;
 	unsigned int level = 0;
 
+	mutex_lock(&cpufreq_list_lock);
 	list_for_each_entry(cpufreq_dev, &cpufreq_dev_list, node) {
 		if (cpufreq_dev->id == cpu) {
 			for (level = 0; level <= cpufreq_dev->max_level;
@@ -157,6 +158,7 @@ void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 			break;
 		}
 	}
+	mutex_unlock(&cpufreq_list_lock);
 }
 
 static unsigned int find_next_max(struct cpufreq_frequency_table *table,
@@ -173,7 +175,7 @@ static unsigned int find_next_max(struct cpufreq_frequency_table *table,
 
 static int cpu_thermal_init(void)
 {
-	int cpu, ret;
+	int cpu, ret = 0;
 	struct cpufreq_policy *policy;
 	struct freq_qos_request *req;
 
@@ -196,12 +198,15 @@ static int cpu_thermal_init(void)
 			pr_debug(
 				"%s: CPUFreq table not found or has no valid entries\n",
 				__func__);
+			cpufreq_cpu_put(policy);
 			return -ENODEV;
 		}
 
 		cpufreq_dev = kzalloc(sizeof(*cpufreq_dev), GFP_KERNEL);
-		if (!cpufreq_dev)
+		if (!cpufreq_dev) {
+			cpufreq_cpu_put(policy);
 			return -ENOMEM;
+		}
 
 		cpufreq_dev->policy = policy;
 		cpufreq_dev->qos_req = req;
@@ -212,8 +217,11 @@ static int cpu_thermal_init(void)
 
 		cpufreq_dev->freq_table = kmalloc_array(
 			i, sizeof(*cpufreq_dev->freq_table), GFP_KERNEL);
-		if (!cpufreq_dev->freq_table)
+		if (!cpufreq_dev->freq_table) {
+			kfree(cpufreq_dev);
+			cpufreq_cpu_put(policy);
 			return -ENOMEM;
+		}
 
 		/* Fill freq-table in descending order of frequencies */
 		for (i = 0, freq = -1; i <= cpufreq_dev->max_level; i++) {
@@ -234,6 +242,9 @@ static int cpu_thermal_init(void)
 		if (ret < 0) {
 			pr_err("%s: Failed to add freq constraint (%d)\n",
 			       __func__, ret);
+			kfree(cpufreq_dev->freq_table);
+			kfree(cpufreq_dev);
+			cpufreq_cpu_put(policy);
 			return ret;
 		}
 		mutex_lock(&cpufreq_list_lock);
